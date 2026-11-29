@@ -13,7 +13,7 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <!-- Release hygiene: the CodeView debug directory embeds the build machine's pdb path. Map the
          repo root to a neutral path so a published IPA never carries a developer's local directory. -->
-    <PathMap>$(MSBuildThisFileDirectory)../..=C:\src\rimworld-ios-port</PathMap>
+    <PathMap>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)../../'))=C:\src\rimworld-ios-port\</PathMap>
     <Deterministic>true</Deterministic>
     <HarmonyPath Condition="'$(HarmonyPath)' == ''">..\..\prebuilt\0Harmony.dll</HarmonyPath>
   </PropertyGroup>
