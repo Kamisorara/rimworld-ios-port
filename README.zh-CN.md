@@ -10,7 +10,7 @@
 
 Port17 是一个开源兼容层，让 **RimWorld 1.7** 的 Windows（Steam）版本——Ludeon 的 Waylith 引擎，即跑在 Vulkan 渲染器上的 .NET 代码——在 iPhone 和 iPad 上运行。无需越狱，也没有重新打包的游戏：你把自己 Steam 安装目录里的文件拷过来，其余由 Port17 提供：自带的 .NET 运行时、Metal 之上的 Vulkan、触控操作、模组支持，以及一个 Steam 创意工坊下载器。
 
-**当前版本：0.4.57**（2026 年 11 月 29 日，[Release v0.4.57](https://github.com/Kamisorara/rimworld-ios-port/releases/tag/v0.4.57)）。项目仍在积极开发中；[docs/PLAN.md](docs/PLAN.md) 是逐轮的工作记录。
+**当前版本：0.4.58**（2026 年 11 月 29 日，[Release v0.4.58](https://github.com/Kamisorara/rimworld-ios-port/releases/tag/v0.4.58)）。项目仍在积极开发中；[docs/PLAN.md](docs/PLAN.md) 是逐轮的工作记录。
 
 ## 现状
 
@@ -50,7 +50,7 @@ Port17 是一个开源兼容层，让 **RimWorld 1.7** 的 Windows（Steam）版
 ### 1. 获取应用
 
 - **最新构建：** GitHub Actions → [M2 Host](https://github.com/Kamisorara/rimworld-ios-port/actions/workflows/m2-host.yml) → 最新一次成功的运行 → 产物 `port17host-m2-ipa`。下载产物需要 GitHub 账号。
-- **正式包：** [Releases](https://github.com/Kamisorara/rimworld-ios-port/releases) 页面的最新版本（v0.4.57，含 SHA256 校验和），不需要 GitHub 账号即可下载。
+- **正式包：** [Releases](https://github.com/Kamisorara/rimworld-ios-port/releases) 页面的最新版本（v0.4.58，含 SHA256 校验和），不需要 GitHub 账号即可下载。
 
 ### 2. 自签安装
 

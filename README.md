@@ -10,7 +10,7 @@
 
 Port17 is an open-source compatibility layer that runs the Windows (Steam) build of **RimWorld 1.7** — Ludeon's Waylith engine, .NET code over a Vulkan renderer — on iPhone and iPad. No jailbreak, and no repackaged game: you copy the files over from your own Steam installation, and Port17 supplies the rest: its own .NET runtime, Vulkan on Metal, touch controls, mod support and a Steam Workshop downloader.
 
-**Current build: 0.4.57** (29 November 2026, [Release v0.4.57](https://github.com/Kamisorara/rimworld-ios-port/releases/tag/v0.4.57)). The project is in active development; [docs/PLAN.md](docs/PLAN.md) is the round-by-round record.
+**Current build: 0.4.58** (29 November 2026, [Release v0.4.58](https://github.com/Kamisorara/rimworld-ios-port/releases/tag/v0.4.58)). The project is in active development; [docs/PLAN.md](docs/PLAN.md) is the round-by-round record.
 
 ## Status
 
@@ -51,7 +51,7 @@ Port17's own launcher screen is in Chinese (`导入 zip` = *Import zip*, `导出
 
 ### 1. Get the app
 
-- **Release package:** the latest version on the [Releases](https://github.com/Kamisorara/rimworld-ios-port/releases) page (v0.4.57, with a SHA256 checksum) — no GitHub account needed to download.
+- **Release package:** the latest version on the [Releases](https://github.com/Kamisorara/rimworld-ios-port/releases) page (v0.4.58, with a SHA256 checksum) — no GitHub account needed to download.
 - **Latest build:** GitHub Actions → [M2 Host](https://github.com/Kamisorara/rimworld-ios-port/actions/workflows/m2-host.yml) → latest green run → artifact `port17host-m2-ipa`. Downloading an artifact needs a GitHub account.
 
 ### 2. Sideload it
