@@ -29,7 +29,7 @@
 | 9 | LaxAssemblyBinding / AssemblyNameRedirects | StartupHook | P2 探针 | 未核对 |
 | 10 | LaxAssemblyArchitecture / LaxTypeRefResolution / LaxMemberSignatures / LaxInheritedFieldRefs / LaxInterfaceDispatch | ModPrep | P2 探针（借真实 mod 样本） | 未核对 |
 | 11 | MissingAssemblyTypeLoadException（空替身程序集） | hooks/MissingAssemblies | P2 探针 | 未核对 |
-| 12 | WaylithClr 替身面（MethodBodyUpdater / MethodBodyTransformer / FieldInjection / SelfProfiler） | hooks/WaylithClr.cs | V1 扫描（scan-waylithclr 基线 103/103）+ P2 异常消息逐字符比对 | 面已扫（103/103），语义未对照 |
+| 12 | WaylithClr 替身面（MethodBodyUpdater / MethodBodyTransformer / FieldInjection / SelfProfiler） | hooks/WaylithClr.cs | V1 扫描（scan-waylithclr 基线 103/103）+ P2 异常消息逐字符比对 | 面已扫（103/103），语义未对照；2026-12-04 对 1.7.5028 rev893（九十七轮）重跑仍 103/103 |
 | 13 | LaxILStack / LaxRetInTry（Harmony 残留 IL 整形） | hooks/HarmonyCompat.cs | P3a 21-shape 矩阵 | 2026-10-30 PC 测过（11 过/10 拒），**标准 11 未重跑** |
 | 14 | 内联模型（InlineGuard 阈值：128 字节/直线放宽 1024/try-finally 会内联） | InlineGuard + InlineWatch | P3b 设备重测 | 安卓 2026-10-23 基线在，**11 未测** |
 | 15 | 帧分析器时钟桩内联可达性 | patch B 组（Arm64.ReadVirtualCounter 等） | P3c 真机开帧分析器一次（低概率） | 未测 |
