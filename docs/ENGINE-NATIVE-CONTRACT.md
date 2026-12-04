@@ -117,7 +117,6 @@ CONTROL 0x2, ALT 0x4, SUPER 0x8, CAPS_LOCK 0x10, NUM_LOCK 0x20。窗口属性/�
 | `glfwAndroidOpenUrl(const char*)` | UIApplication.openURL（不再先问 canOpenURL；URL 解析失败时百分号编码重试）。在主线程调用时内联执行，否则 dispatch_sync 到主队列 |
 | `glfwAndroidFilesDir(char*, int)` | 返回 `NSHomeDirectory()/Documents` 的 UTF-8 路径（即 `ModImport`/`ModImport.state` 所在目录），返回长度；缓冲区不够或参数无效返回 0。托管 `ModImport.FilesDir` 以它为准，避免两边各猜一个 Documents |
 | `glfwAndroidPickFiles` | `UIDocumentPickerViewController`：zip/.rws 用 import-as-copy（可多选），文件夹用 security-scoped opening；zip 复用 `host/app/unzip.c` 解到 `Documents/ModImport`，状态文件与安卓同协议。**不依赖 `glfwIosAttach`**（正式引擎路从不调用它，`g_view` 恒为 NULL）；从场景 key window 的 rootViewController（引擎的 WaylithViewController）弹出；1 秒后 sheet 仍未挂上且无回调 → 写 `PICK_FAILED "the system's file picker did not come up"`；上一次选择仍活动时返回 0 |
-| `glfwAndroidPickGameZip` | 游戏包更新（PortMobile GameUpdate，0.4.60）：同一 coordinator 的第三模式——选一个 zip，**整文件** security-scope 拷成 `Documents/port17-game.zip`（.part 先行再原子换；不 unpack，unzip.c 在下次冷启动安装时校验 RimWorld.dll 并解压）；进度走同一份 `ModImport.state` 协议；同样不依赖 `g_view` |
 | `glfwAndroidOpenFolder / ScanMedia / ProxyFor` | M2 桩（返回 0/""），按需再议 |
 | `glfwAndroidPerfHint / PerfHintConfig / PerfReport / SetFrameRate` | iOS 无 APerformanceHint 等价；SetFrameRate 可用 CADisplayLink/`CAMetalLayer.preferredFramesPerSecond`… M2 桩 |
 | `glfwAndroidDisplayRate()` | `UIScreen.maximumFramesPerSecond` |

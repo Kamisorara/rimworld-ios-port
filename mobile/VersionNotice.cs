@@ -42,15 +42,15 @@ namespace PortMobile
 			{
 				title = Texts.Chinese ? "游戏版本太旧" : "Old game version";
 				text = Texts.Chinese
-					? "你的游戏是 " + current + "，这个移植版是按 RimWorld " + recommended + " 做的。\n\n在这么旧的版本上，很多为新版 1.7 做的 mod 会出错，移植版的一些功能也可能不正常。\n\n请在电脑上把 RimWorld 更新到最新，重新打包游戏文件，再回到游戏里点 设置 → 重新导入游戏…，选新的游戏包（存档和 mod 会保留）。"
-					: "Your game is " + current + "; this port is made for RimWorld " + recommended + ".\n\nOn a version this old many mods made for newer 1.7 builds fail, and parts of the port may not work.\n\nUpdate RimWorld on the PC and pack the game files again, then in the game open Options → \"Reimport the game...\" and pick the new archive (saves and mods stay).";
+					? "你的游戏是 " + current + "，这个移植版是按 RimWorld " + recommended + " 做的。\n\n在这么旧的版本上，很多为新版 1.7 做的 mod 会出错，移植版的一些功能也可能不正常。\n\n请在电脑上把 RimWorld 更新到最新、重新打包游戏文件传到手机，然后普通打开 Port17（不跑 StikDebug），在启动页点「更新游戏」选新的游戏包（存档和 mod 会保留）。"
+					: "Your game is " + current + "; this port is made for RimWorld " + recommended + ".\n\nOn a version this old many mods made for newer 1.7 builds fail, and parts of the port may not work.\n\nUpdate RimWorld on the PC and pack the game files again, then open Port17 plainly (no StikDebug) and tap 更新游戏 (update the game) on the launcher page to pick the new archive (saves and mods stay).";
 			}
 			else if (build < recommendedBuild)
 			{
 				title = Texts.Chinese ? "游戏版本提醒" : "Game version";
 				text = Texts.Chinese
-					? "你的游戏是 " + current + "，这个移植版是按 RimWorld " + recommended + " 做的。\n\n可以正常用，但建议换成 " + recommended + "：在电脑上把 RimWorld 更新到最新、重新打包游戏文件，再回到游戏里点 设置 → 重新导入游戏…，选新的游戏包。"
-					: "Your game is " + current + "; this port is made for RimWorld " + recommended + ".\n\nIt works, but " + recommended + " is recommended: update RimWorld on the PC, pack the game files again, then in the game open Options → \"Reimport the game...\" and pick the new archive.";
+					? "你的游戏是 " + current + "，这个移植版是按 RimWorld " + recommended + " 做的。\n\n可以正常用，但建议换成 " + recommended + "：在电脑上把 RimWorld 更新到最新、重新打包游戏文件传到手机，然后普通打开 Port17（不跑 StikDebug），在启动页点「更新游戏」选新的游戏包。"
+					: "Your game is " + current + "; this port is made for RimWorld " + recommended + ".\n\nIt works, but " + recommended + " is recommended: update RimWorld on the PC, pack the game files again, then open Port17 plainly (no StikDebug) and tap 更新游戏 (update the game) on the launcher page to pick the new archive.";
 			}
 			else
 			{

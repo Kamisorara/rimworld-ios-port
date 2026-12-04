@@ -76,9 +76,6 @@ void glfwAndroidKeyboardForced(int forced);
 void glfwAndroidLastDevices(int* mouse, int* key);
 int  glfwAndroidInputDevices(char* out, int size);
 int  glfwAndroidPickFiles(int folder);
-// The game update's pick (PortMobile GameUpdate): one zip, copied whole to Documents/port17-game.zip
-// (not unpacked; unzip.c validates and unpacks at the next cold start). Progress in ModImport.state.
-int  glfwAndroidPickGameZip(void);
 int  glfwAndroidOpenUrl(const char* url);
 int  glfwAndroidOpenFolder(const char* path);
 int  glfwAndroidScanMedia(const char* path);

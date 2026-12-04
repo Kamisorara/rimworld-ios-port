@@ -723,7 +723,7 @@ static void sync_stikdebug_scripts(void)
 
     // ---- 操作按钮：主=启动引擎，次级两行胶囊 ----
     UIButton *engineBtn = launcher_button(@"启动游戏", YES, ^(UIButton *b) { [self engineTapped:b]; });
-    UIButton *importBtn = launcher_button(@"导入 zip", NO, ^(UIButton *b) { [self importTapped:b]; });
+    UIButton *importBtn = launcher_button(@"更新游戏", NO, ^(UIButton *b) { [self importTapped:b]; });
     UIButton *exportBtn = launcher_button(@"导出", NO, ^(UIButton *b) { [self exportTapped:b]; });
     _diagBtn = launcher_button([LauncherVC diagHoldOn] ? @"下次进引擎" : @"下次诊断", NO, ^(UIButton *b) { [self diagTapped:b]; });
     UIButton *probeBtn = launcher_button(@".NET 探针", NO, ^(UIButton *b) { [self probeTapped:b]; });

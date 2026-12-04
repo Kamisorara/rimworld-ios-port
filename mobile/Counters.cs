@@ -157,8 +157,6 @@ namespace PortMobile
 				}
 				// Whether the main menu tells of Workshop mods with a newer version.
 				UpdateNotice.OptionRow(listing);
-				// 重新导入游戏（iOS 的游戏包更新入口，0.4.60 起）。
-				GameUpdate.OptionRow(listing);
 			}
 			catch (Exception e)
 			{
