@@ -418,6 +418,18 @@ static int file_there(const char *path)
     return stat(path, &st) == 0;
 }
 
+// 0.4.62: an installed zip is deleted, not kept — the content is in game/, the rollback copy
+// lives in game.previous, and a package is needed again only for a fresh re-copy from the PC.
+// This also cleans the ".installed" record older builds left in Documents (a full game zip
+// sitting there for nothing), so upgrading to this build frees the space on the next cold
+// start without importing anything.
+void port17_forget_installed_zip(const char *home)
+{
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Documents/port17-game.zip.installed", home);
+    unlink(path);
+}
+
 static int install_now(const char *home)
 {
     char zipPath[1024], staging[1024], game[1024];
@@ -503,10 +515,9 @@ static int install_now(const char *home)
             }
         }
     }
-    char installed[1100];
-    snprintf(installed, sizeof installed, "%s.installed", zipPath);
-    rename(zipPath, installed); // one copy installs once; the file stays as the player's record
-    host_log("安装：game 就位（port17-game.zip 改名 .installed，可在文件 app 删除腾空间）");
+    unlink(zipPath); // 装完即删（0.4.62）：内容已在 game/，回退靠 game.previous，zip 不再占着几个 GB
+    port17_forget_installed_zip(home); // 旧版留的 .installed 记录也一并清
+    host_log("安装：game 就位（安装包已删掉，空间当场腾出）");
     return 0;
 }
 

@@ -29,7 +29,7 @@
 
 ```
 Documents/
-  port17-game.zip          ← 你拷进来的安装包（装完自动改名 .installed，可删）
+  port17-game.zip          ← 你拷进来的安装包（装完自动删掉，Documents 不留副本；0.4.61 前装完改名 .installed 留着）
   game/                    ← 宿主解压安装出来的游戏目录
     RimWorld.dll           等游戏程序集（见下）
     Assets.zip

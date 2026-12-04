@@ -1118,7 +1118,7 @@ static void sync_stikdebug_scripts(void)
     // iCloud/别的 app 沙盒来的 URL 带 security scope：拷贝期间要持着访问权（本地
     // 文件时这是无害的 no-op）。
     BOOL scoped = [src startAccessingSecurityScopedResource];
-    [fm removeItemAtPath:dest error:nil]; // 旧的一份先清（.installed 记录保留——Inbox 收件同规矩）
+    [fm removeItemAtPath:dest error:nil]; // 旧的一份先清（copy 不覆盖已存在的目标；上次装失败的残件也一并清）
     NSError *err = nil;
     BOOL copied = [fm copyItemAtURL:src toURL:[NSURL fileURLWithPath:dest] error:&err];
     if (scoped)

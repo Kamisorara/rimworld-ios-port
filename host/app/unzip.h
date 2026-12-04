@@ -17,12 +17,19 @@
 int port17_unzip(const char *zipPath, const char *destDir);
 
 // The whole install step of the engine mode: a present Documents/port17-game.zip becomes
-// Documents/game (the old game folder, if any, is kept as game-previous; the zip is renamed
-// to .installed so one copy installs once). On the main thread the unpacking runs on a thread
-// of its own while the main run loop keeps pumping (iOS's launch watchdog); elsewhere it is
-// done inline. Returns 0 when Documents/game is ready after the call (also when it already
-// was), negative when something is missing or failed (the log says what).
+// Documents/game (the old game folder, if any, is kept as game-previous; the zip itself is
+// deleted once installed — no copy is left in Documents, 0.4.62). On the main thread the
+// unpacking runs on a thread of its own while the main run loop keeps pumping (iOS's launch
+// watchdog); elsewhere it is done inline. Returns 0 when Documents/game is ready after the
+// call (also when it already was), negative when something is missing or failed (the log
+// says what).
 int port17_install_game_zip(const char *home);
+
+// Deletes the stale Documents/port17-game.zip.installed record older builds kept after an
+// install (the rename stopped in 0.4.62; the zip is deleted now). A missing file is fine —
+// call it freely at startup. This never touches a waiting port17-game.zip: an uninstalled
+// package must stay until it installs.
+void port17_forget_installed_zip(const char *home);
 
 // The reader's mirror for the export side: packs srcDir (recursively, regular files only)
 // into destZip as STORE entries (the saves are gzip inside already, the log is text — a
