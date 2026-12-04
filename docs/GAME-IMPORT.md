@@ -1,5 +1,7 @@
 # 游戏文件导入（M2 收官：引擎最小画面）
 
+> 本文是**玩家侧**。开发侧（Steam 出新 build 后把启动器同步过去）见 [GAME-VERSION-UPGRADE.md](GAME-VERSION-UPGRADE.md)。
+
 **两种玩法，任选**：
 
 - **A. Steam 原件直接拷（推荐，安卓同款体验）**：把 Steam 游戏文件夹里 `Assets.zip`、
