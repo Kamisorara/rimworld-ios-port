@@ -66,7 +66,10 @@ zip 安装语义：`Documents/game` 已有而新 zip 又到 = **换新版**（�
 
 1. **放游戏文件**：`game-staging/`（gitignored）放上面清单的内容——从 Steam 目录
    （如 `D:\SteamLibrary\steamapps\common\RimWorld`，需 1.7.x）拷 `Assets.zip`、
-   `Version.txt`、`Data/`、`Rendering/` 和 63 个游戏程序集（清单见下）。
+   `Version.txt`、`Data/`、`Rendering/`（1.7.5028 起没有这个目录了——渲染着色器并进了
+   `Assets.zip`，有就拷、没有就是新布局）和 63 个游戏程序集（清单见下）。
+   **游戏目录里的 `Mods/` 绝不能拷进来**：安装语义是"两边都有的以新包为准"，包里带
+   Mods 会顶掉手机上玩家自己的 mod（保留清单只在"新包没有"时才挪）。
 2. **打包**：`python scripts/pack-game-zip.py`——打包前自动串两道补丁（都幂等）：
    `patch-os-detect.py`（OS 探测字节补丁，详见下节）+ `patch-platform`（Cecil 平台改写，
    安卓 patch 管线的 iOS 雏形，iOS 硬墙逐条记在 scripts/patch-platform/Program.cs 的改写表），

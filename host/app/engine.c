@@ -371,10 +371,13 @@ int run_engine(const char *bundle_dir, const char *home)
     }
     snprintf(gameSlash, sizeof gameSlash, "%s/", game);
 
-    // What the engine cannot start without, in words the tester can act on.
+    // What the engine cannot start without, in words the tester can act on. Rendering/Shaders
+    // left the list in 0.4.64: 1.7.5028 merged the rendering folder into Assets.zip (the
+    // shader sources are zip entries now), so an on-disk Rendering/ no longer exists to check;
+    // the managed engine finds its shaders inside the archive.
     int missing = 0;
     static const char *const wanted[] = {
-        "RimWorld.dll", "Assembly-CSharp.dll", "Assets.zip", "Data/Core", "Rendering/Shaders",
+        "RimWorld.dll", "Assembly-CSharp.dll", "Assets.zip", "Data/Core",
     };
     for (size_t i = 0; i < sizeof wanted / sizeof wanted[0]; i++)
     {

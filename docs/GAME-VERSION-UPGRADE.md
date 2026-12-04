@@ -34,6 +34,8 @@ Get-ChildItem $old -Filter *.dll | ForEach-Object {
 
 把 CHANGED 清单（含大小）抄进 PLAN 轮次记录。注意：游戏程序集把 build 编进了 AssemblyVersion（如 `Assembly-CSharp` `1.7.9833.26819`），托管层的 AssemblyRef 版本戳会跟着变——这是预期项，不是引擎 API 变化。
 
+**内容面也要看一眼（5028 的教训）**：上面的脚本只比根目录 `.dll`。再查三样，变了抄进 PLAN：`Assets.zip` 的大小与 zip 内顶层目录（5028 把 `Rendering/` 并进了 `Assets.zip`——宿主 `engine.c` 的就绪检查清单要跟着改，见 0.4.64）；`Data/` 的目录集与总大小；游戏根目录的目录集（5028 新增根级 `Mods/`、`vulkan/`——打包时都不拷，前者会顶掉玩家手机 mod，后者是桌面原生件）。
+
 ## 2. 编译材料刷新
 
 - **`game-stage-relaxed/`**（gitignored；PortMobile 的编译引用，= 安卓 staged 游戏同款）：
