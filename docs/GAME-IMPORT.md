@@ -50,6 +50,17 @@ Documents/
 zip 安装语义：`Documents/game` 已有而新 zip 又到 = **换新版**（旧 game 自动挪成
 `game.previous` 保留，确认新版能跑后手动删）；解压失败自动清理半成品并回落诊断界面。
 
+### 更新游戏（手机直装，0.4.60 起）
+
+不用回电脑：游戏里点 **设置 → 重新导入游戏…**（选项接口页，主菜单也能进），选一个游戏包
+zip（电脑上更新 RimWorld 后重新打包，隔空投送/网盘传到手机都行）。装好后提示重启——
+完全关闭 Port17 再打开，app 自动解压安装（旧版挪 `game.previous`），**存档与创意工坊登录
+不受影响，已装的 mod（`game/Mods`）和设备端旋钮（`port17-perf.txt` / `args.txt` /
+`runtime.env` / `runtime.properties`）会保留**；新版没有改写戳会自动跑设备内 setup（约半
+分钟，完成自动关闭），再打开即进新版。装错了可以删 `Documents/game` 回到上一版（旧版在
+`game.previous`）。诊断界面「导入 zip」与「打开方式 → Port17」两条老路照旧可用（同一份
+安装语义）。
+
 ## 在 PC 上准备（玩法 B；玩法 A 不需要任何 PC 步骤）
 
 1. **放游戏文件**：`game-staging/`（gitignored）放上面清单的内容——从 Steam 目录

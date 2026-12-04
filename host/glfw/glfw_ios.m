@@ -740,7 +740,9 @@ API int glfwAndroidInputDevices(char* out, int size)
 // Android hands the chooser to MainActivity and it copies into files/ModImport. iOS's counterpart is a
 // UIDocumentPicker sheet: .zip/.rws files are opened in place (several at once; the security scope is held
 // while the file is read, so no copy is made before the zip is unpacked), one folder is opened with security
-// scope and copied. zips are unpacked here so the shared C# importer keeps seeing folders.
+// scope and copied. zips are unpacked here so the shared C# importer keeps seeing folders. The game update
+// (glfwAndroidPickGameZip) is a third mode of the same coordinator: the chosen zip is not unpacked, the
+// whole file is copied to Documents/port17-game.zip.
 //
 // The sheet is presented from whatever view controller is on top (the engine's own on the formal path);
 // nothing here needs g_view. When UIKit does not put the sheet up, the state file says so after a second,
@@ -856,6 +858,10 @@ static UIViewController* pick_root_controller(void)
 
 @interface PickCoordinator : NSObject <UIDocumentPickerDelegate>
 @property (nonatomic, readonly) BOOL wantsFolder;
+// The game-update pick (glfwAndroidPickGameZip): the chosen zip is not unpacked into the staging —
+// the whole file is copied to Documents/port17-game.zip and the install at the next cold start
+// unpacks and validates it (unzip.c).
+@property (nonatomic, readonly) BOOL gameZip;
 @property (nonatomic) int files;
 @property (nonatomic) long long bytes;
 @property (nonatomic) BOOL active;
@@ -864,9 +870,9 @@ static UIViewController* pick_root_controller(void)
 @end
 
 @implementation PickCoordinator
-- (instancetype)initWithFolder:(BOOL)folder
+- (instancetype)initWithFolder:(BOOL)folder gameZip:(BOOL)gameZip
 {
-    if ((self = [super init])) { _wantsFolder = folder; _active = YES; }
+    if ((self = [super init])) { _wantsFolder = folder; _gameZip = gameZip; _active = YES; }
     return self;
 }
 
@@ -912,7 +918,41 @@ static UIViewController* pick_root_controller(void)
             NSString* name = pick_safe_name(url.lastPathComponent);
             NSString* lower = name.lowercaseString;
             NSString* target = nil;
-            if (self.wantsFolder)
+            if (self.gameZip)
+            {
+                // The whole archive as the game update: a copy in place under the security scope to
+                // Documents/port17-game.zip (a .part first, then over the old one — the install only
+                // runs at a cold start, so nothing can be reading it now). unzip.c validates at the
+                // install (RimWorld.dll has to be there); the mod staging is left alone.
+                if (![lower hasSuffix:@".zip"])
+                {
+                    [leftOut appendFormat:@"%@\n", name];
+                }
+                else if (self.files)
+                {
+                    [leftOut appendFormat:@"%@\n", name]; // several picked: the first zip wins, the rest are only told
+                }
+                else
+                {
+                    char documents[900];
+                    pick_documents(documents, sizeof documents);
+                    NSString* dest = [[NSString stringWithUTF8String:documents]
+                        stringByAppendingPathComponent:@"port17-game.zip"];
+                    NSString* part = [dest stringByAppendingString:@".part"];
+                    [[NSFileManager defaultManager] removeItemAtPath:part error:NULL];
+                    NSError* error = nil;
+                    if ([[NSFileManager defaultManager] copyItemAtPath:url.path toPath:part error:&error] &&
+                        [[NSFileManager defaultManager] removeItemAtPath:dest error:NULL] &&
+                        [[NSFileManager defaultManager] moveItemAtPath:part toPath:dest error:&error])
+                    {
+                        self.files = 1;
+                        NSDictionary* attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:dest error:nil];
+                        self.bytes = attrs[NSFileSize] ? [attrs[NSFileSize] longLongValue] : 0;
+                    }
+                    else failure = [NSString stringWithFormat:@"%@: %@", name, error.localizedDescription ?: @"copy failed"];
+                }
+            }
+            else if (self.wantsFolder)
             {
                 target = [root stringByAppendingPathComponent:pick_target_name(root, name, used)];
                 [[NSFileManager defaultManager] removeItemAtPath:target error:NULL];
@@ -1020,7 +1060,7 @@ API int glfwAndroidPickFiles(int folder)
         }
         pick_reset_staging();
         pick_write_state(PICK_CHOOSING, 0, 0, @"");
-        PickCoordinator* picker = [[PickCoordinator alloc] initWithFolder:folder != 0];
+        PickCoordinator* picker = [[PickCoordinator alloc] initWithFolder:folder != 0 gameZip:NO];
         g_picker = picker;
         char staging[1024], state[1024];
         pick_paths(staging, sizeof staging, state, sizeof state);
@@ -1044,6 +1084,60 @@ API int glfwAndroidPickFiles(int folder)
         UIViewController* root = pick_root_controller();
         log_line("mod picker: %s, root %s, staging %s", wantsFolder ? "folder" : "zip/save files",
                  root ? [NSStringFromClass(root.class) UTF8String] : "(none)", stagingPath);
+        if (!root)
+        {
+            [sheet release];
+            [g_picker release];
+            g_picker = nil;
+            pick_write_state(PICK_FAILED, 0, 0, @"no presented view controller");
+            return;
+        }
+        [root presentViewController:sheet animated:YES completion:nil];
+        pick_check_presented(picker, sheet);
+        // UIKit keeps the presented controller; under MRC the alloc is released here.
+        [sheet release];
+        }
+        });
+    }
+    return 1;
+}
+
+// The game update's pick (PortMobile GameUpdate, the options page): one zip in, the whole file copied
+// to Documents/port17-game.zip — the state file protocol is the same ModImport.state (Choosing /
+// Copying with the bytes so far / Done / Failed / Cancelled). Nothing is unpacked here; unzip.c does
+// that at the next cold start, where the install also validates the archive (RimWorld.dll has to be
+// there). 0 only when a previous pick is still copying.
+API int glfwAndroidPickGameZip(void)
+{
+    @autoreleasepool {
+        if (g_picker)
+        {
+            if (g_picker.active) return 0;
+            [g_picker release];
+            g_picker = nil;
+        }
+        // The mod imports' staging is left alone. A stale state file is the managed caller's to delete
+        // (GameUpdate does, so its window cannot read an old Done in the gap before the sheet is up);
+        // a half-written copy of an earlier run goes here.
+        {
+            char documents[900];
+            pick_documents(documents, sizeof documents);
+            [[NSFileManager defaultManager] removeItemAtPath:
+                [[NSString stringWithUTF8String:documents] stringByAppendingPathComponent:
+                 @"port17-game.zip.part"] error:NULL];
+        }
+        pick_write_state(PICK_CHOOSING, 0, 0, @"");
+        PickCoordinator* picker = [[PickCoordinator alloc] initWithFolder:NO gameZip:YES];
+        g_picker = picker;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @autoreleasepool {
+        UIDocumentPickerViewController* sheet =
+            [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:
+             @[[UTType typeWithIdentifier:@"public.zip-archive"]]];
+        sheet.delegate = picker;
+        sheet.allowsMultipleSelection = NO;
+        UIViewController* root = pick_root_controller();
+        log_line("game picker: root %s", root ? [NSStringFromClass(root.class) UTF8String] : "(none)");
         if (!root)
         {
             [sheet release];

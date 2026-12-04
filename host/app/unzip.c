@@ -459,10 +459,11 @@ static int install_now(const char *home)
     }
     // The old game steps aside (kept, not deleted: it stays the player's data until the new
     // one proves itself; the log says where it went).
+    char previous[1100];
+    int rotated = 0;
+    snprintf(previous, sizeof previous, "%s.previous", game);
     if (file_there(game))
     {
-        char previous[1100];
-        snprintf(previous, sizeof previous, "%s.previous", game);
         rmtree(previous);
         if (rename(game, previous) != 0)
         {
@@ -471,6 +472,7 @@ static int install_now(const char *home)
             return -3;
         }
         host_log("安装：旧 game 挪为 game.previous（新版能跑后可在文件 app 里删掉）");
+        rotated = 1;
     }
     if (rename(root, game) != 0)
     {
@@ -480,6 +482,27 @@ static int install_now(const char *home)
     }
     if (strcmp(root, game) != 0)
         rmtree(staging); // the wrapper directory the zip came in
+    // 更新时的玩家数据保留（0.4.60）：mod（游戏内导入与创意工坊下载都在 game/Mods）和设备端
+    // 旋钮文件（perf / args / runtime.env），新 zip 都不会带（PC 打包来自 Steam 目录）。旧版有、
+    // 新版没有的原位挪过来；两边都有的以新包为准（旧份仍在 game.previous 可回退）。
+    // 改写戳不挪——新版必须重跑 setup；mobile.txt 在 app bundle 里，不经过 game/。
+    static const char *const keep[] = {
+        "Mods", "port17-perf.txt", "args.txt", "runtime.env", "runtime.properties",
+    };
+    if (rotated)
+    {
+        for (size_t k = 0; k < sizeof keep / sizeof keep[0]; k++)
+        {
+            char from[1100], to[1100];
+            snprintf(from, sizeof from, "%s/%s", previous, keep[k]);
+            snprintf(to, sizeof to, "%s/%s", game, keep[k]);
+            if (file_there(from) && !file_there(to) && rename(from, to) == 0)
+            {
+                snprintf(line, sizeof line, "更新：保留 %s（从上一版挪来）", keep[k]);
+                host_log(line);
+            }
+        }
+    }
     char installed[1100];
     snprintf(installed, sizeof installed, "%s.installed", zipPath);
     rename(zipPath, installed); // one copy installs once; the file stays as the player's record

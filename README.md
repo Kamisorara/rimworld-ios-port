@@ -71,6 +71,8 @@ Get the zip (or the files) onto the device by any of these:
 
 The first launch rewrites those game files in place for iOS (about half a minute) and then asks you to launch once more.
 
+**Updating the game (0.4.60 or later, on the phone):** when RimWorld ships a new version, update your Steam copy on the PC, pack it again, get the archive onto the phone, then in the game open **Options → 重新导入游戏…** and pick it. Close Port17 fully and open it once to install: the old copy moves to `game.previous` (delete it once the new one proves itself), and **saves, the Workshop sign-in, installed mods and the settings stay**. The first opening re-prepares the game files (about half a minute) and closes by itself; open it once more for the new version. Picked wrong? Delete `Documents/game` in the Files app and the previous copy is still there.
+
 ### 4. Launch it (JIT session)
 
 iOS gives an ordinary app no executable memory, and this runtime needs it for JIT code. Every launch therefore goes through a debug session that hands Port17 an executable arena:
