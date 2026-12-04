@@ -71,7 +71,7 @@ Get the zip (or the files) onto the device by any of these:
 
 The first launch rewrites those game files in place for iOS (about half a minute) and then asks you to launch once more.
 
-**Updating the game (0.4.61 or later, on the phone):** when RimWorld ships a new version, update your Steam copy on the PC, pack it again, get the archive onto the phone, then **open Port17 plainly (no StikDebug)** and tap **更新游戏** (update the game) on the launcher page to pick it. Close Port17 fully and open it once to install (the archive is deleted once installed — no copy left in Documents): the old copy moves to `game.previous` (delete it once the new one proves itself), and **saves, the Workshop sign-in, installed mods and the settings stay**. The first opening re-prepares the game files (about half a minute) and closes by itself; open it once more for the new version. Picked wrong? Delete `Documents/game` in the Files app and the previous copy is still there.
+**Updating the game (0.4.61 or later, on the phone):** when RimWorld ships a new version, update your Steam copy on the PC, pack it again, get the archive onto the phone, then **open Port17 plainly (no StikDebug)** and tap **更新游戏** (update the game) on the launcher page to pick it. Close Port17 fully and open it once to install: the archive is deleted once installed, and the old game folder is not kept either — only mods and settings are merged into the new one. **Saves, the Workshop sign-in, installed mods and the settings stay.** The first opening re-prepares the game files (about half a minute) and closes by itself; open it once more for the new version. Picked wrong? Pack the older version on the PC again and run 更新游戏 with it.
 
 ### 4. Launch it (JIT session)
 

@@ -418,8 +418,8 @@ static int file_there(const char *path)
     return stat(path, &st) == 0;
 }
 
-// 0.4.62: an installed zip is deleted, not kept — the content is in game/, the rollback copy
-// lives in game.previous, and a package is needed again only for a fresh re-copy from the PC.
+// 0.4.62: an installed zip is deleted, not kept — the content is in game/ and a package is
+// needed again only for a fresh re-copy from the PC.
 // This also cleans the ".installed" record older builds left in Documents (a full game zip
 // sitting there for nothing), so upgrading to this build frees the space on the next cold
 // start without importing anything.
@@ -428,6 +428,28 @@ void port17_forget_installed_zip(const char *home)
     char path[1024];
     snprintf(path, sizeof path, "%s/Documents/port17-game.zip.installed", home);
     unlink(path);
+}
+
+// 0.4.63: game.previous is not kept across updates (a successful install deletes it once
+// the player data is merged). A leftover from an older build is swept on cold start too —
+// but only when it is provably stale: the current game is complete AND set up (rewrite
+// stamp present) AND no archive is waiting. Otherwise the previous copy is the only
+// fallback for a failed or un-retried install and must stay.
+void port17_prune_previous(const char *home)
+{
+    char path[1024];
+    snprintf(path, sizeof path, "%s/Documents/game.previous", home);
+    if (!file_there(path))
+        return;
+    snprintf(path, sizeof path, "%s/Documents/port17-game.zip", home);
+    if (file_there(path))
+        return; // an install is pending; its retry or a manual restore may still need it
+    snprintf(path, sizeof path, "%s/Documents/game/port17-setup.v11.stamp", home);
+    if (!file_there(path))
+        return; // the current game never finished setup; keep the fallback
+    snprintf(path, sizeof path, "%s/Documents/game.previous", home);
+    if (rmtree(path) == 0)
+        host_log("清理：旧版残留 game.previous 已删掉腾空间");
 }
 
 static int install_now(const char *home)
@@ -469,10 +491,11 @@ static int install_now(const char *home)
         rmtree(staging);
         return -2;
     }
-    // The old game steps aside (kept, not deleted: it stays the player's data until the new
-    // one proves itself; the log says where it went).
+    // The old game steps aside for the placement (any stale previous from an even older
+    // update goes away here). 0.4.63: it is deleted at the end of a successful install —
+    // keeping a full old copy cost several GB, and the player data that matters (Mods) is
+    // moved into the new game first; rollback now means re-copying an archive from the PC.
     char previous[1100];
-    int rotated = 0;
     snprintf(previous, sizeof previous, "%s.previous", game);
     if (file_there(game))
     {
@@ -483,8 +506,7 @@ static int install_now(const char *home)
             rmtree(staging);
             return -3;
         }
-        host_log("安装：旧 game 挪为 game.previous（新版能跑后可在文件 app 里删掉）");
-        rotated = 1;
+        host_log("安装：旧 game 暂挪 game.previous（装好即删，mod 先并过来）");
     }
     if (rename(root, game) != 0)
     {
@@ -494,14 +516,15 @@ static int install_now(const char *home)
     }
     if (strcmp(root, game) != 0)
         rmtree(staging); // the wrapper directory the zip came in
-    // 更新时的玩家数据保留（0.4.60）：mod（游戏内导入与创意工坊下载都在 game/Mods）和设备端
-    // 旋钮文件（perf / args / runtime.env），新 zip 都不会带（PC 打包来自 Steam 目录）。旧版有、
-    // 新版没有的原位挪过来；两边都有的以新包为准（旧份仍在 game.previous 可回退）。
+    // 更新时的玩家数据保留（0.4.60/0.4.63）：mod（游戏内导入与创意工坊下载都在 game/Mods）和
+    // 设备端旋钮文件（perf / args / runtime.env），新 zip 都不会带（PC 打包来自 Steam 目录）。
+    // 旧版有、新版没有的原位挪过来；两边都有的以新包为准。上一轮安装失败残留的 game.previous
+    // 同样适用（把它滞留的 Mods 补并过来），所以条件看 previous 在不在，不看本轮是否轮换过。
     // 改写戳不挪——新版必须重跑 setup；mobile.txt 在 app bundle 里，不经过 game/。
     static const char *const keep[] = {
         "Mods", "port17-perf.txt", "args.txt", "runtime.env", "runtime.properties",
     };
-    if (rotated)
+    if (file_there(previous))
     {
         for (size_t k = 0; k < sizeof keep / sizeof keep[0]; k++)
         {
@@ -514,10 +537,15 @@ static int install_now(const char *home)
                 host_log(line);
             }
         }
+        rmtree(previous); // 0.4.63：玩家数据已并走，整份旧版不再留
+        if (file_there(previous))
+            host_log("更新：game.previous 没删干净——可在文件 app 手动删");
+        else
+            host_log("更新：旧版已删掉腾空间（game.previous 不再保留）");
     }
-    unlink(zipPath); // 装完即删（0.4.62）：内容已在 game/，回退靠 game.previous，zip 不再占着几个 GB
+    unlink(zipPath); // 装完即删（0.4.62）：内容已在 game/，zip 不再占着几个 GB
     port17_forget_installed_zip(home); // 旧版留的 .installed 记录也一并清
-    host_log("安装：game 就位（安装包已删掉，空间当场腾出）");
+    host_log("安装：game 就位（安装包与旧版目录都已删掉，空间当场腾出）");
     return 0;
 }
 

@@ -47,19 +47,19 @@ Documents/
   port17-workshop.log      ← 创意工坊流水（0.4.43 起）：开窗、登录方式、下载与安装耗时；不写账号名和 token
 ```
 
-zip 安装语义：`Documents/game` 已有而新 zip 又到 = **换新版**（旧 game 自动挪成
-`game.previous` 保留，确认新版能跑后手动删）；解压失败自动清理半成品并回落诊断界面。
+zip 安装语义：`Documents/game` 已有而新 zip 又到 = **换新版**（旧 game 轮换出局：装好即删，
+不保留 `game.previous`——mod 等玩家数据先并进新版）；解压失败自动清理半成品并回落诊断界面。
 
 ### 更新游戏（启动器页直装，0.4.61 起）
 
 不用回电脑：普通打开 Port17（**不跑 StikDebug**——不进游戏的那一页就是启动器），点
 **更新游戏**（即原来的「导入 zip」，同一件事：选一个游戏包 zip → 拷成
 `Documents/port17-game.zip` → 立即安装）。电脑上更新 RimWorld 后重新打包，隔空投送/网盘
-传到手机都行。装好后提示重启：完全关闭 Port17 再打开，app 自动解压安装（旧版挪
-`game.previous`），**存档与创意工坊登录不受影响，已装的 mod（`game/Mods`）和设备端旋钮
+传到手机都行。装好后提示重启：完全关闭 Port17 再打开，app 自动解压安装（**旧版不保留**：
+装好即删，mod 和旋钮先并进新版），**存档与创意工坊登录不受影响，已装的 mod（`game/Mods`）和设备端旋钮
 （`port17-perf.txt` / `args.txt` / `runtime.env` / `runtime.properties`）会保留**；新版没有
-改写戳会自动跑设备内 setup（约半分钟，完成自动关闭），再打开即进新版。装错了可在「文件」
-App 里删 `Documents/game` 回上一版（旧版在 `game.previous`）。「打开方式 → Port17」与 Files
+改写戳会自动跑设备内 setup（约半分钟，完成自动关闭），再打开即进新版。装错了想回退：从 PC
+重新打包拷旧版再走一遍「更新游戏」（旧版目录不再保留，没有就地回退）。「打开方式 → Port17」与 Files
 直拷两条老路照旧可用（同一份安装语义）。
 
 ## 在 PC 上准备（玩法 B；玩法 A 不需要任何 PC 步骤）

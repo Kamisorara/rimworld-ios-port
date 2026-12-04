@@ -320,15 +320,19 @@ int main(int argc, char *argv[])
         }
 
         // zip 自动安装：Documents/port17-game.zip 在就解压成 Documents/game（PC 上
-        // scripts/pack-game-zip.py 的产物；换新版游戏也是丢一个新 zip 的事——旧 game 自动
-        // 挪 game.previous）。主线程上活儿放线程里干，runloop 切片泵着等（launch watchdog
-        // 数的是 app 不伺候 runloop 的秒数）。
+        // scripts/pack-game-zip.py 的产物；换新版游戏也是丢一个新 zip 的事——旧 game
+        // 轮换出局，mod 等玩家数据并进新版，装好即删不保留）。主线程上活儿放线程里干，
+        // runloop 切片泵着等（launch watchdog 数的是 app 不伺候 runloop 的秒数）。
         int installed = port17_install_game_zip(NSHomeDirectory().UTF8String);
         if (installed < 0)
             boot_log(@"zip 安装失败——见日志；继续按有无 game 判定");
         // 0.4.62：装包本身已在 install_now 里删掉；这里再清旧版留下的 .installed 记录
         // （完整 zip 一份）——升级到本版后不用重新导入就腾出空间。没有该文件时是无害空操作。
         port17_forget_installed_zip(NSHomeDirectory().UTF8String);
+        // 0.4.63：旧版目录 game.previous 不再跨更新保留（装好即删，mod 先并走）。这里只清
+        // 真正的陈年残留——当前 game 完整且带改写戳、又没有待装的 zip；别的状态它还是失败
+        // 安装的唯一回退，不能动。
+        port17_prune_previous(NSHomeDirectory().UTF8String);
 
         // 引擎模式：Documents/game 有游戏就走（port17_find_game 也认手动解压套了一层/改名
         // 的目录）。游戏目录没有改写戳（Steam 原件直接拷的场景）→ 先跑设备内 setup（安卓
