@@ -62,7 +62,7 @@ Port17 需要**你自己**那份 RimWorld（Steam → `steamapps/common/RimWorld
 
 把 zip（或这些文件）弄到设备上，任选其一：
 
-- Port17 界面上的 `导入 zip` 按钮——系统文件选择器；iCloud 云盘、隔空投送和其他应用的文件夹都可用；
+- Port17 界面上的 `更新游戏` 按钮（0.4.61 前叫 `导入 zip`）——系统文件选择器；iCloud 云盘、隔空投送和其他应用的文件夹都可用；
 - “文件”App：*我的 iPad/iPhone → Port17 → Documents*；
 - 用 USB 线，在访达里拷；
 - 在“文件”App 里对 `port17…zip` *共享 → 用 Port17 打开*。

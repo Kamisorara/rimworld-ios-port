@@ -35,7 +35,7 @@ Tested on an iPad (M4, iOS 27).
 - **Memory.** iOS kills the app outright when it passes its memory limit. Since 0.4.45 the app keeps a memory ledger (see `port17-status.txt`) and the trimmer runs on iOS; since 0.4.46 it also trims on its own when the allowance left runs low (`mobile.txt`: `trimIosHeadroom`); since 0.4.47 a second lane walks the footprint down before that floor is ever reached on smaller (8 GB) devices (`trimIosGrowthMb`, active only under `trimIosDamperCeiling`). Long sessions with large mod lists are still untested.
 - **A few PC-only APIs are missing.** External programs cannot be started (links open in Safari instead); a mod that needs one of them may fail — report it with `coreclr-stderr.log`.
 
-Port17's own launcher screen is in Chinese (`导入 zip` = *Import zip*, `导出` = *Export*).
+Port17's own launcher screen is in Chinese (`更新游戏` = *Update the game*, `导出` = *Export*).
 
 ## How it works
 
@@ -64,7 +64,7 @@ From **your own** RimWorld installation (Steam → `steamapps/common/RimWorld`, 
 
 Get the zip (or the files) onto the device by any of these:
 
-- the `导入 zip` button on Port17's screen — the system file picker; works with iCloud Drive, AirDrop and other apps' folders;
+- the `更新游戏` button on Port17's screen (called `导入 zip` before 0.4.61) — the system file picker; works with iCloud Drive, AirDrop and other apps' folders;
 - the Files app: *On My iPad/iPhone → Port17 → Documents*;
 - USB, with Finder;
 - *Share → Open with → Port17* on a `port17…zip` in the Files app.

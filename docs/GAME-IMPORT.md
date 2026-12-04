@@ -15,9 +15,9 @@
 
 **进设备的口子（0.2.6 起，任选其一）**：
 
-- **app 内「导入 zip」按钮（不依赖 Files 文件夹）**：诊断界面点「导入 zip」→ 系统文件
-  选择器里挑 `port17-game.zip`（iCloud/隔空投送到手的/别的 app 文件夹都行）→ 拷成
-  `Documents/port17-game.zip` 后自动安装。Files 里看不到 Port17 文件夹时这是正路。
+- **app 内「更新游戏」按钮（不依赖 Files 文件夹，0.4.61 前叫「导入 zip」）**：启动页点
+  「更新游戏」→ 系统文件选择器里挑 `port17-game.zip`（iCloud/隔空投送到手的/别的 app 文件夹
+  都行）→ 拷成 `Documents/port17-game.zip` 后立即安装。Files 里看不到 Port17 文件夹时这是正路。
 - **「打开方式 → Port17」**：文件 app 里点 `port17` 开头的 zip → 分享 → 打开方式 →
   Port17，冷启动收件自动安装（`Documents/Inbox`）。
 - **Files 文件夹直拷**：`On My iPad/Port17/Documents` 直接放 zip（文件夹可见时）。
