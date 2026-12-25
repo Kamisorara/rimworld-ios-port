@@ -411,6 +411,27 @@ namespace PortWorkshop
 			}
 		}
 
+		/// <summary>
+		/// The launcher (0.4.76) has no game window for Report's box: what the downloads put in place is told here, in
+		/// lines, once; the next window the game opens says nothing about it again.
+		/// </summary>
+		public static List<string> TakeReport()
+		{
+			ReportReady = false;
+			List<object> all;
+			lock (outcomes)
+			{
+				all = outcomes.ToList();
+				outcomes.Clear();
+			}
+			var lines = new List<string>();
+			foreach (object one in all)
+			{
+				lines.AddRange(PortMobile.ModInstall.Describe(one));
+			}
+			return lines;
+		}
+
 		private static async Task Download(Item item)
 		{
 			item.State = ItemState.Downloading;

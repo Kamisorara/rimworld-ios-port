@@ -30,6 +30,21 @@ void glfwIosSetLogSink(void (*sink)(const char*));
 typedef struct Port17IosEvent { int32_t kind; int64_t i0, i1, i2; float f0, f1; int64_t timeMs; } Port17IosEvent;
 void glfwIosSetEventSink(void (*sink)(const Port17IosEvent*));
 
+// The launcher's bridge into managed code (0.4.76). hooks/LauncherBridge.cs hands in the two entries at
+// StartupHook time: a call carries a UTF-8 JSON request and gets UTF-8 JSON back, which the managed side
+// allocated and takes back through the release entry. The launcher (launcher.m / launcher_steam.m) calls on
+// a thread of its own; the entries are NULL until the startup hook ran and after glfwIosLauncherClose.
+typedef int  (*Port17LauncherCall)(const char* request, int requestLength, char** reply, int* replyLength);
+typedef void (*Port17LauncherRelease)(char* reply);
+void glfwIosSetLauncherBridge(Port17LauncherCall call, Port17LauncherRelease release);
+int  glfwIosLauncherReady(void);
+// 0 = *reply holds JSON (*replyLength bytes, not NUL-terminated; give it back with glfwIosLauncherFree);
+// -1 = no bridge. Never called on the main thread: managed work may wait on the network.
+int  glfwIosLauncherCall(const char* request, int requestLength, char** reply, int* replyLength);
+void glfwIosLauncherFree(char* reply);
+// The launcher hands the scene to the game (or the game's run ended): no more calls go through.
+void glfwIosLauncherClose(void);
+
 // The view's bounds changed (rotation, stage changes): the window's pixel size is taken again.
 void glfwIosViewResized(void);
 

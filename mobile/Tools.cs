@@ -1717,6 +1717,10 @@ namespace PortMobile
 
 	internal static class Texts
 	{
-		public static bool Chinese => LanguageDatabase.activeLanguage != null && LanguageDatabase.activeLanguage.folderName.StartsWith("Chinese");
+		// 0.4.76：启动器在引擎还没装载时（游戏的 activeLanguage 为空）用 PortWorkshop，由它按设备语言转告；
+		// 转交场景前撤回（ModInstall.LauncherClosing），之后仍以游戏里选的语言为准。
+		public static bool? LauncherChinese;
+
+		public static bool Chinese => LauncherChinese ?? (LanguageDatabase.activeLanguage != null && LanguageDatabase.activeLanguage.folderName.StartsWith("Chinese"));
 	}
 }

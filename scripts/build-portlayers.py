@@ -152,7 +152,7 @@ for f in ("PortHooks.dll", "PortMobile.dll"):
     p = os.path.join(out, f)
     print(f, os.path.getsize(p), "bytes")
 
-# ---- PortWorkshop.dll：创意工坊下载器（workshop/ 五个源文件，0.4.38 起）----
+# ---- PortWorkshop.dll：创意工坊下载器（workshop/ 六个源文件，0.4.38 起；0.4.76 加 Launcher.cs）----
 # 编译引用要游戏本体（Assembly-CSharp / UnityStubs：工坊窗口是游戏的 Window 子类）和刚编出的
 # PortMobile，所以排在它之后。NuGet 依赖与 host/build-ipa.sh 4.991 钉同一份版本和 nupkg 哈希，
 # 从 nuget.org 平面容器取进 build/workshop-pkg/（WORKSHOP_PKG 可覆盖），只抽编译要用的那一个 dll；
@@ -166,7 +166,7 @@ WORKSHOP_REFS_RT = ["System.Runtime", "System.Console", "System.Collections", "S
     "System.IO.Compression.ZipFile", "System.Security.Cryptography", "System.Text.RegularExpressions",
     "System.Runtime.InteropServices", "System.Memory", "System.Private.Uri"]
 WORKSHOP_GAME_REFS = ["Assembly-CSharp", "UnityStubs"]
-WORKSHOP_SRCS = ["Downloads.cs", "Session.cs", "Updates.cs", "WorkshopWindow.cs", "WorkshopLog.cs"]
+WORKSHOP_SRCS = ["Downloads.cs", "Session.cs", "Updates.cs", "WorkshopWindow.cs", "WorkshopLog.cs", "Launcher.cs"]
 # (包 id, 版本, nupkg SHA256, nupkg 内路径)——与 build-ipa.sh fetch_workshop_dll 的同一份
 WORKSHOP_NUGET = [
     ("steamkit2", "3.4.0", "cd90b5ac507c4eba3ee3439b62b8a5dab17d687dc51dfc81202b69f6c8643153", "lib/net10.0/SteamKit2.dll"),

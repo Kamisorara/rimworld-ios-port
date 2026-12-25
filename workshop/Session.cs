@@ -964,6 +964,36 @@ namespace PortWorkshop
 			return all;
 		}
 
+		/// <summary>
+		/// A search of RimWorld's Workshop (the launcher, 0.4.76): the items matching the text (none: the most subscribed
+		/// ones), one page of thirty. Through the signed-in connection, as the Steam client searches; the web API behind
+		/// the Workshop's pages wants a key. Query types are IPublishedFileService's: 9 ranks by total unique
+		/// subscriptions, 12 by text search; the file type 0 is items (not collections).
+		/// </summary>
+		public static async Task<List<PublishedFileDetails>> Search(string text, int page)
+		{
+			RequireOnline();
+			text = (text ?? "").Trim();
+			var request = new CPublishedFile_QueryFiles_Request
+			{
+				query_type = text.Length == 0 ? 9u : 12u,
+				appid = App,
+				page = (uint)Math.Max(1, page),
+				numperpage = 30,
+				filetype = 0,
+				search_text = text,
+				return_details = true,
+				return_short_description = true,
+				return_children = true, // what an item requires, as Details includes them
+			};
+			var response = await publishedFiles.QueryFiles(request);
+			if (response.Result != EResult.OK)
+			{
+				throw new Exception(Texts.Say("搜索工坊失败：", "Searching the Workshop failed: ") + response.Result);
+			}
+			return response.Body.publishedfiledetails;
+		}
+
 		public static async Task<byte[]> DepotKey()
 		{
 			RequireOnline();

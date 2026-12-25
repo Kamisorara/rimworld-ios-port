@@ -1,4 +1,4 @@
-# 启动器优先（0.4.73，2026-12-25）
+# 启动器优先（0.4.73，2026-12-25；0.4.75 场景闸定稿；0.4.76 四页）
 
 ## 结论
 
@@ -37,63 +37,161 @@ JIT 会话直接进主菜单）。0.4.74 把引擎 App Delegate 的 `application
    `(self, scene, session, options)` 存起来。
 4. 玩家点「启动游戏」：`LauncherVC.startHandler` → `port17_engine_gate_release`：启动器窗口隐藏、持后台断言、
    起主 runloop 心跳，把 `willConnect` 原样补发给那个引擎 delegate 实例，引擎开始装载；场景的断连 / 重连 /
-   前后台回调从头到尾都是它的。`port17-engine-first.on` 在 = 不上弦（老路）。
+   前后台回调从头到尾都是它的。`port17-engine-first.on` 在 = 不上弦（老路）。0.4.76 起转交之前先经
+   `launcher_bridge_prepare_handover` 让托管侧收尾（见「创意工坊」）。
 5. 引擎返回（失败 / 退出）→ `run_engine` 返回 → 宿主的 `UIApplicationMain` 落回启动器（这条
    "引擎 → 启动器"的双 `UIApplicationMain` 顺序 0.3.6 起真机验证过）。`port17_launcher_note_engine_done`
-   让「启动游戏」只指引重开（CoreCLR 单实例）。
+   让「启动游戏」只指引重开（CoreCLR 单实例），并关掉启动器桥。
+
+**0.4.75 真机裁决：过**（日志 `test_work/releases/0.4.75/日志/`）：`[scene gate] 开闸`（01:19:26.860）→
+`[scene gate] 已装上（距开闸 1125.4 ms）` → `viewDidLoad（启动器）` → `启动器优先：引擎的场景到了（UIKit 直接连给
+WaylithSceneDelegate）`（01:19:28.062）；等了 26 秒才点「启动游戏」→ `scene 转交引擎（把 willConnect 补发给…）`
+→ `MoltenVK loaded` → 44–85 fps，`the game is quitting` 是玩家自己退的。清单 0 / ① / ② 过；③–⑦ 那一轮没测。
 
 宿主自己的 `SceneDelegate` 仍留着引擎分支：若某台设备的持久化会话存的还是它的名字（0.4.66 及之前的设备），
 UIKit 会把场景连给它——同样出启动器，点「启动游戏」走 `handOverToEngine`（`alloc/init` 一个引擎 delegate、
 `scene.delegate` 换过去、直接调引擎的原 IMP；宿主强持有它，`UIScene.delegate` 是 weak）。两条路都通。
 
-等待态下 `LauncherVC` 不接 GLFW 垫片、不挂垫片的前后台事件、不跑三角形 / 探针 / 音频 / 库自检，
-「更新游戏」「导出」也拒绝（引擎已在内存里，换游戏要在引擎没起来的进程做）：日志说明原因，
-出路是「下次诊断」。`port17-diag.on` 语义不变：不拉引擎、不跑 setup、直接启动器，导入导出与
-诊断探针都在那里。
+等待态下 `LauncherVC` 不接 GLFW 垫片、不挂垫片的前后台事件、不跑三角形 / 探针 / 音频 / 库自检。
+「更新游戏」在等待态拒绝（引擎已在内存里，换游戏要在引擎没起来的进程做）：说明原因，出路是「下次启动进诊断」；
+「导出」只读文件，照常。`port17-diag.on` 语义不变：不拉引擎、不跑 setup，直接到纯诊断界面
+（三角形 / 探针 / 音频 / 库自检只在那里还有）。
 
 退路：文件 app → Port17 → Documents 下建空文件 `port17-engine-first.on`，下次启动不给场景闸上弦，
 UIKit 照 5041 的原样把 scene 直接连给引擎（0.4.72 及之前 "打开即进引擎" 的老路）。真机上启动器优先出问题时
 不用等新包。
 
-## 卡片在引擎前读什么（全是文件，不碰 CoreCLR）
+## 0.4.76：四页（启动 / Mod / 创意工坊 / 工具）
+
+用户裁决（2026-12-26）：0.4.75 起 JIT 会话里也进得了启动器了，开发测试阶段的按钮没用了，去掉；启动器要能做
+**Mod 管理、Steam 登录、创意工坊 mod 的拉取**。GitHub 上查了同类实现再定的做法：工坊搜索走 Steamworks 的
+`IPublishedFileService/QueryFiles`（`EPublishedFileQueryType` 9 = 按订阅数排、12 = 文本搜索），与 RimSort 的
+`app/utils/steam/webapi/wrapper.py` 同一套参数；只读条目详情的无密钥路
+（`ISteamRemoteStorage/GetPublishedFileDetails`，steam-workshop-browser 那类项目用的）不够——下载要 depot，
+所以登录与下载仍走 SteamKit2（已有的 `workshop/`）。
+
+启动器拆成五个文件（`host/app/`，页面之间的接口在 `launcher_internal.h`，`main.m` 只用 `launcher.h`）：
+
+| 页 | 文件 | 内容 |
+|---|---|---|
+| 容器 | `launcher_home.m` | 头部（图标 / 状态角标 / 标题 / 页签）+ 页面区；「启动游戏」的转交在这里 |
+| 启动 | `launcher_home.m` | 六张状态卡片 + 「启动游戏」+ 四个入口（Mod 管理 / 创意工坊 / 更新游戏 / 工具） |
+| Mod | `launcher_mods.m` | 开关、拖动排序、RimSort 式自动排序、恢复默认、详情、移到废纸篓——**原生** |
+| 创意工坊 | `launcher_steam.m` | Steam 登录（扫码 / 账号密码 + Steam Guard）、工坊搜索、订阅、检查更新、下载——经**启动器桥**调托管 |
+| 工具 | `launcher_tools.m` | 更新游戏、导出存档与日志、查看日志、JIT 脚本、两个开关（启动器优先 / 下次启动进诊断） |
+| 地基 | `launcher.m` | 日志地面真相与钩子、状态行入口、标志文件、小件（玻璃卡 / 按钮 / 输入框 / 提示） |
+
+去掉的按钮：三角形、.NET 探针、键盘、音频、库自检（它们的 `.c` 件还在，纯诊断界面用）。
+
+### Mod 管理（原生，不依赖 CoreCLR）
+
+为什么是原生：非 JIT 启动没有竞技场、进程里没有 CoreCLR；而 `ModsConfig.xml` 和 `About.xml` 只是文件，
+启动器读得写得，引擎装载时才读它们（等待态下游戏的 Mod 页还没装载，两边不会同时写）。
+
+- **扫描**：与游戏自己的 `ModLister.RebuildModList` 同口径——`game/Data/*`（官方）与 `game/Mods/*` 的**直接
+  子目录**里带 `About/About.xml` 的（文件名不分大小写地找，同 `GenFile.ResolveCaseInsensitiveFilePath`）。
+  同一个 packageId 有两个目录时游戏只认排在前面的那个，后一个列在「游戏不认的目录」里。Mods/ 下没有自己
+  About.xml、但子目录里有 mod 的，当容器记一句提醒（游戏不认嵌套）；两样都没有的当杂物不提。
+- **读 About.xml**：`packageId`（小写、去 `_steam` 后缀作键）、`name`、`author`、`modVersion`、
+  `supportedVersions`、`loadAfter` / `loadBefore` / `forceLoadAfter` / `forceLoadBefore` / `incompatibleWith` /
+  `modDependencies`，以及版本化的四样（`loadAfterByVersion` / `loadBeforeByVersion` / `incompatibleWithByVersion` /
+  `modDependenciesByVersion`）：有当前 major.minor 的用当前的，否则用低于当前的最高版本——与
+  `ModMetaDataInternal.InitVersionedData` 一致。官方内容没有 `<name>`，用中文名（核心 / 皇权 / 文化 / 生物科技 /
+  异象 / 奥德赛）。工坊来历：`.workshop` 第一行，或 `About/PublishedFileId.txt`，或目录名就是 id。
+- **写 `ModsConfig.xml`**（`Documents/AppData/LocalLow/<公司>/<产品>/Config/`，公司/产品名走两层目录找，不写死）：
+  `<activeMods>` 里核心永远在、排第一，其余按列表顺序去重；`<knownExpansions>` = 文件里的 ∪ 这次扫到的官方
+  内容（没记过的，游戏启动时会自己启用，见 `ModsConfig` 静态构造函数的 `IsExpansionNew`）；`<version>` 写
+  `Version.txt` 第一行（游戏只看 major.minor，不符就整份重置）。文件在才改得了：第一次改之前存一份原件
+  `ModsConfig.xml.orig`，以后每次存上一版 `ModsConfig.xml.bak`。开关、拖动、自动排序、恢复默认都是即改即存。
+  还没进过游戏（文件不在）时这一页只报「找到 N 个 mod，还没进过游戏」。
+- **自动排序**：与 `mobile/ModSort.cs`（游戏内 Mod 页「自动排序」的前缀）同源的拓扑排序——规则来自 mod 自带
+  的 About.xml、依赖、社区规则库（RimSort 的 `ModRules.txt`：随包一份在 .app 根，游戏里下载更新的那份在
+  `Config/ModRules.txt`，谁的表头时间新用谁）、内置（Harmony / Prepatcher 在核心前，官方内容按发售顺序）；
+  层：官方 + Harmony / Prepatcher 及其「之后」的闭包 → 框架与规则标 `top` 的 → 其它 → 标 `bottom` 的及其
+  「之前」的闭包；规则允许时按现在的先后取，成环时报出来、保持原序。**改一边要改另一边。**
+- **删除**：Mods/ 里的 mod 向左滑或点详情里的「移到废纸篓」→ 文件夹挪到 `Documents/mods-trash/<时间戳>-<目录名>`
+  （文件 app 里看得到，想恢复就挪回），并从启用列表里去掉。官方内容不能删。
+- **没做的**：缺失依赖只提示（详情里 ✓ / ✗，列表里「缺依赖：…」），不替玩家找下载；不读 `LoadFolders.xml`。
+
+### 创意工坊（Steam 登录、搜索、下载）：启动器桥
+
+Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downloads`），要 CoreCLR。引擎模式的等待态里
+引擎的运行时已经起来（启动钩先于游戏 Main 跑），iOS 上 CoreCLR 又是单实例，所以不另起运行时，把入口借给启动器：
+
+- `hooks/LauncherBridge.cs`（启动钩里 `Install()`）把两个 Cdecl 指针交给 GLFW 垫片（`glfwIosSetLauncherBridge`）：
+  call 进来的是 UTF-8 JSON 请求，出去的是 UTF-8 JSON 应答（托管侧 `AllocHGlobal`，原生用完经 release 交还）。
+  托管侧按名字找 `PortWorkshop.Launcher.Call`：`PortMobile.dll` 装进默认 ALC（与游戏后来装的是同一份）、
+  `WorkshopLoader.StartTimeGuard` 先把 SteamKit2 对 `Process.StartTime` 的依赖打上补丁（iOS 上它本来会抛）、
+  再经 `WorkshopLoader.Entry` 装工坊——**与游戏内窗口共用同一份 `Session` / `Downloads`**，启动器里开着的会话和
+  列表，进游戏后窗口接着用。
+- 原生（`launcher_steam.m` 的 `P17Bridge`）：请求在自己的串行队列上发（不在主线程，托管那边可能等网络），
+  应答回主线程；同一时刻只有一个请求在跑，跑着的时候不轮询。轮询 0.6 秒一轮，`status` 与 `items` 交替。
+- 转交之前 `launcher_bridge_prepare_handover`：发 `close`——托管侧撤回语言覆盖、断开 Steam（记住的登录留着），
+  然后 `glfwIosLauncherClose()`；有下载正在写 `Mods/` 时托管侧留着会话、回 `busy`，这时「启动游戏」说明原因
+  不启动。
+- **安全**：账号名和令牌不进日志（原生只读 `login` 文件第一行给卡片显示）；密码只进那一次 `signin` 请求的
+  JSON，发出去就清输入框；令牌本身在 app 私有目录（`Library/Application Support/Port17/steam/`）。
+- **非 JIT 启动**：没有运行时、没有桥，这一页只出一张说明卡（Mod 管理不依赖它）。
+
+`PortWorkshop.Launcher.Call` 的操作（请求 = `{"op":…}` 加字段；应答 `{"ok":true,…}` 或 `{"ok":false,"error":…}`）：
+
+| op | 请求字段 | 做什么 |
+|---|---|---|
+| `lang` | `zh` | 启动器的语言（启动器全中文，只用来让托管侧回中文的话） |
+| `status` / `start` | — | 会话状态 / 连接 Steam。应答：`state`（Off / Connecting / SignedOut / Authenticating / NeedCode / WaitingApproval / LoggingOn / Online）、`account`、`message`、`codePrompt`、`qr`、`playing`、`remembered`、`busy`、`status`、`chosen` |
+| `signin` | `account`、`password` | 账号密码登录（Steam Guard 接着要验证码或 App 确认） |
+| `code` | `code` | 提交 Steam Guard 验证码 |
+| `signout` | — | 退出登录（删记住的令牌） |
+| `playing` | `on` | 「在 Steam 上计时」开关 |
+| `items` | — | 下载列表：`items[{id,title,size,updated,manifest,state,progress,error,selected,collection,requiredBy}]`、`busy`、`status` |
+| `add` | `text` | 把条目 id 加进列表并勾选（搜到的一条） |
+| `subscriptions` / `installed` | — | 我的订阅 / 已装的工坊 mod（有更新的勾上） |
+| `select` / `unselect` / `selectAll` / `selectNone` | `ids` | 勾选 |
+| `download` | — | 下载 / 更新勾选的 |
+| `search` | `text`、`page` | 搜工坊（空 = 订阅最多），一页 30 条：`results[{id,title,desc,size,updated,preview,subs,state,required}]` |
+| `report` | — | 上一批下载的结果（`lines`） |
+| `close` | — | 转交前的收尾；应答 `busy` |
+
+搜索结果点一条 = 加进列表并勾选；「下载 / 更新选中（n）」开始下载，列表里看进度，收工弹报告并让 Mod 页重扫
+（新 mod 在「未启用」里，要自己在 Mod 页开）。二维码用 CoreImage 的 `CIQRCodeGenerator`（`build-ipa.sh` 链接
+`-framework CoreImage`）。
+
+### 卡片在引擎前读什么（全是文件，不碰 CoreCLR）
 
 | 卡 | 来源 | 说明 |
 |---|---|---|
 | JIT（本次启动） | `jit_arena` 状态（`main()` 开头拿竞技场时写）+ `port17_jit26_cs_debugged()` 实时 | `granted` 绿点；`skipped（无调试器 / 诊断保持 / 游戏不在）` 说明本次进不了引擎。等待态加一行「引擎已就位，等「启动游戏」」。`jit_effective`（JIT 是否真生效）挪到「上次引擎会话」 |
 | 游戏文件 | `port17_find_game` + `port17-setup.v13.stamp` + `setup_last` | 就位 / 已改写 / 未改写 / 不在 |
-| Mod（已启用） | `Documents/AppData/LocalLow/<公司>/<产品>/Config/ModsConfig.xml` 的 `<activeMods>` + `Documents/game/Mods/*/About/About.xml` | 已启用数（含官方内容）、未启用数、启用了却没目录的数（`ludeon.*` 不算）；`mods_last` 的「上次加载 N」作对照。公司/产品名不写死，走两层目录找 |
-| Steam | `Library/Application Support/Port17/steam/login`（账号一行、refresh token 一行） | 只报「已记住登录：账号」；在不在线是游戏里 SteamKit2 连上之后的事 |
+| Mod（已启用） | `ModsConfig.xml` 的 `<activeMods>` + `Data/*`、`Mods/*` 的 `About/About.xml`（0.4.76 起由 Mod 页的 `P17ModStore` 供数，只在 `Mods/` 或 `ModsConfig.xml` 动过、工坊装过东西时重扫） | 已启用数（含官方内容）、未启用数、启用了却没目录的数（`ludeon.*` 不算）；`mods_last` 的「上次加载 N」作对照 |
+| Steam | `Library/Application Support/Port17/steam/login`（账号一行、refresh token 一行） | 只报「已记住登录：账号」；在不在线是创意工坊页连上之后才知道的事 |
 | 上次引擎会话 | `session_last`（退而 `coreclr_last`）+ `jit_effective` | 同 0.4.72 |
 | LC 一键 JIT | `lc_jit` | 同 0.4.72 |
 
-启动器这一轮对 `ModsConfig.xml` 与 `Mods/` 只读。
+## 真机裁决清单（0.4.76）
 
-## 真机裁决清单（0.4.75；0.4.73 / 0.4.74 的清单①都不过——启动器压根没出现）
+0. 启动器仍是第一屏，页签四个（启动 / Mod / 创意工坊 / 工具），没有三角形 / 探针 / 键盘 / 音频 / 库；
+   「启动游戏」照 0.4.75 转交。
+1. **Mod 页**：开关与游戏内 Mods 页一致（已启用 / 未启用的数对得上）；拨一个开关 → 切到启动页再回来还在，
+   文件 app 里 `Config/ModsConfig.xml` 跟着变（旁边多出 `.orig` / `.bak`）；「调整顺序」能拖，「完成」后顺序
+   保持；「自动排序」出报告（先在报告里看「调整了 N 个」，再回游戏内 Mods 页看顺序）；「恢复默认」只剩核心与
+   官方；点一行出详情；向左滑把一个 mod 移到废纸篓后它从列表消失、`Documents/mods-trash/` 里出现。
+   进游戏后 Mods 页的顺序、启用与启动器里设的一致。
+2. **创意工坊页（JIT 会话）**：日志先有 `[launcher] bridge installed`，切到这页出两张卡（没有「要引擎的
+   运行时」的说明）；「登录 Steam」出二维码，Steam 手机 App 扫码确认 → 「已登录：账号」（账号密码路同理，
+   要验证码时出验证码框）；退出登录后启动页 Steam 卡变「未登录」。
+3. 搜索：输入关键词 → 结果带预览图、订阅数、状态；点一条 → 「下载列表」里出现并打勾，「下载 / 更新选中（1）」
+   可点 → 进度 → 报告 → Mod 页「未启用」里出现这个 mod；「我的订阅」「检查更新」能列出东西。
+4. 下载收工后点「启动游戏」：`启动器桥：托管侧已收尾，桥关闭` → 正常进游戏；游戏内创意工坊窗口接着是登录态。
+5. **普通打开（无 JIT）**：创意工坊页只有说明卡；Mod 页照常能开关排序（这是原生页不依赖运行时的验证）。
+6. 等待态点「更新游戏」：说明现在不能换游戏；「导出」「查看日志」「JIT 脚本」照常。
+7. 退路 `port17-engine-first.on`、`port17-diag.on`：与 0.4.75 相同。
 
-0. 场景闸（`port17-ui.log`）：`[scene gate] 开闸` → `CoreCLR 就绪` 之后 `[scene gate] 已装上（距开闸 … ms）`
-   → `启动器优先：引擎的场景到了（UIKit 直接连给 WaylithSceneDelegate）`。有「开闸」没有「已装上」= 闸没等到
-   引擎的 `WaylithSceneDelegate` 类；有「已装上」但没有「引擎的场景到了」= 装晚了，UIKit 在装上之前就连了场景
-   （看「已装上」这行排在 `MoltenVK loaded` 之前还是之后）——两种都直接进引擎，形态与 0.4.74 相同。
-   若场景连给了宿主自己的 `SceneDelegate`（旧设备的持久化会话），日志是 `启动器优先：引擎已就位在等场景`，同样算过。
-1. JIT 会话打开（LC Launch with JIT 或 StikDebug）：先出启动器，JIT 卡「竞技场 granted｜调试器已接管」
-   第二行「引擎已就位，等「启动游戏」」；Mod 卡的启用数与游戏内 Mods 页一致；Steam 卡显示账号。
-2. 点「启动游戏」：启动器退场 → 日志 `scene 转交引擎` → 黑屏装载 → 主菜单。故意等一两分钟再点
-   也要正常（引擎等 scene 没有超时）。
-3. 等待态点「更新游戏」「导出」「.NET 探针」「三角形」「键盘」「音频」「库」：日志说明现在不做。
-4. 普通打开（无 JIT）：JIT 卡竞技场 `skipped（无调试器）`，点「启动游戏」说明要从 LC / StikDebug 拉起。
-5. 退路：建 `port17-engine-first.on` 后重开 → 不经启动器直接进引擎。
-6. 引擎退出后落回的启动器：点「启动游戏」只指引重开。
-7. `port17-diag.on` 开着：与 0.4.72 相同（纯诊断界面）。
-
-失败形态：0.4.73 实际发生的是启动器压根没出现（scene 没经过宿主，见上面的前提纠正）。场景闸生效后
-若点「启动游戏」黑屏无事发生——看 `port17-ui.log` 有没有 `scene 转交引擎` 与引擎的
-`StartApplication`；装载期闪退看 `.ips`。若 UIKit 不接受延迟补发 `willConnect`，备选是把启动器
-盖在引擎 `didFinishLaunching` 之后、`willConnect` 之前（更贴近引擎启动时序，侵入更大）。
+失败形态：创意工坊页一直停在说明卡 = 桥没接上（看 `port17-ui.log` 有没有 `[launcher] bridge installed`、
+`[launcher] the Workshop is reachable`）；有桥但「桥出错：…」= 托管侧抛了（看 `port17-workshop.log`）。
+Mod 页写不了（「没保存上」）= `Config/` 还没生成或不可写。若 UIKit 不接受延迟补发 `willConnect`，备选是把
+启动器盖在引擎 `didFinishLaunching` 之后、`willConnect` 之前（更贴近引擎启动时序，侵入更大）。
 
 ## 下一步（本轮不做）
 
-- Mod 开关、拖动排序、写 `ModsConfig.xml`（带备份）、缺失依赖提示：可先在 ObjC 做；要复用
-  RimSort 规则自动排序时，把 `mobile/ModSort.cs` 的核心抽成不依赖 Verse 的程序集，走 setup 那个
-  引擎前托管槽位。
-- 导入 ZIP + ModPrep、工坊下载前置：ModPrep 要 Cecil、工坊要 SteamKit2，必须走引擎前托管模块；
-  或者继续留在游戏内 Mod 页（现在齐全）。
+- 社区规则库的联网刷新（游戏内 Mod 页打开时会做；启动器只用现成的两份）。
+- 导入 ZIP + ModPrep：ModPrep 要 Cecil，留在「工具」页的原生路 + setup 那个引擎前托管槽位。

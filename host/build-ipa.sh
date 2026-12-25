@@ -392,16 +392,20 @@ cp "$ROOT/prebuilt/Port17MonoModArena.dll" "$APP/"
 
 # 5) 宿主可执行（M2 骨架 + 三角形 + 音频/原生库自检 + .NET 探针诊断件 + 引擎装载件
 #    + zip 自动安装件 + setup 运行件 + jetsam 内存账本件；解压用系统 libz 的 raw inflate）
+#    启动器 0.4.76 起分文件：launcher.m（日志地基 + 小件）、launcher_home.m（容器 + 启动页）、
+#    launcher_mods.m（Mod 管理，原生读写 ModsConfig.xml）、launcher_steam.m（创意工坊 + 启动器桥；
+#    二维码用 CoreImage）、launcher_tools.m（工具页 + 日志页）。
 xcrun -sdk "$SDK" clang \
     -target "$TARGET" \
     -fobjc-arc -DPORT17_INTERP=1 \
     -I "$ROOT/host/app" -I "$INC" \
     -Wl,-rpath,@executable_path \
     -L "$APP" -lglfw -lvulkan -lwaylithaudio -lz -liconv \
-    -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework Metal -framework CoreFoundation \
+    -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Metal -framework CoreFoundation \
     -framework UniformTypeIdentifiers \
     -o "$APP/Port17Host" \
-    "$ROOT/host/app/main.m" "$ROOT/host/app/host.c" "$ROOT/host/app/engine.c" "$ROOT/host/app/setup.c" "$ROOT/host/app/unzip.c" "$ROOT/host/app/triangle.c" "$ROOT/host/app/audio_test.c" "$ROOT/host/app/libs_check.c" "$ROOT/host/app/jit26.c" "$ROOT/host/app/memory.m" "$ROOT/host/app/logs.m" "$ROOT/host/app/launcher.m" "$ROOT/host/app/status.c"
+    "$ROOT/host/app/main.m" "$ROOT/host/app/host.c" "$ROOT/host/app/engine.c" "$ROOT/host/app/setup.c" "$ROOT/host/app/unzip.c" "$ROOT/host/app/triangle.c" "$ROOT/host/app/audio_test.c" "$ROOT/host/app/libs_check.c" "$ROOT/host/app/jit26.c" "$ROOT/host/app/memory.m" "$ROOT/host/app/logs.m" "$ROOT/host/app/status.c" \
+    "$ROOT/host/app/launcher.m" "$ROOT/host/app/launcher_home.m" "$ROOT/host/app/launcher_mods.m" "$ROOT/host/app/launcher_steam.m" "$ROOT/host/app/launcher_tools.m"
 cp "$ROOT/host/app/Info.plist" "$APP/"
 # 正规军零件（与能在文件 app 出文件夹的参照包对齐）：PkgInfo + 图标（host/app/icons/
 # 里的正式图标由 rimworld_icon.jpg 经 System.Drawing 转出；scripts/gen-icon.py 只在
@@ -451,7 +455,7 @@ cp "$ROOT/prebuilt/System.IO.FileSystem.Watcher.dll" "$APP/System.IO.FileSystem.
 
 # 6.08) StikDebug 启动脚本随包：JIT 路线每次启动都要在 StikDebug 里跑 rw17-jit26.js，以前
 #       只能从电脑隔空投送。脚本进 bundle 的 stikdebug/（只读，永远跟包一致）；启动器启动时
-#       同步到 Documents/stikdebug/（文件 app 可见）并提供「JIT 脚本」分享按钮（launcher.m）。
+#       同步到 Documents/stikdebug/（文件 app 可见）并提供「JIT 脚本」分享按钮（launcher.m 同步，launcher_tools.m 的「工具」页分享）。
 #       *.js 全带、不写死文件名；rw17-jit26.js 缺了就红——没有它 JIT 包在设备上拉不起来。
 STIK="$ROOT/probe/stikdebug"
 [ -f "$STIK/rw17-jit26.js" ] \

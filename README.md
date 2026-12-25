@@ -35,7 +35,7 @@ Tested on an iPad (M4, iOS 27).
 - **Memory.** iOS kills the app outright when it passes its memory limit. Since 0.4.45 the app keeps a memory ledger (see `port17-status.txt`) and the trimmer runs on iOS; since 0.4.46 it also trims on its own when the allowance left runs low (`mobile.txt`: `trimIosHeadroom`); since 0.4.47 a second lane walks the footprint down before that floor is ever reached on smaller (8 GB) devices (`trimIosGrowthMb`, active only under `trimIosDamperCeiling`). Long sessions with large mod lists are still untested.
 - **A few PC-only APIs are missing.** External programs cannot be started (links open in Safari instead); a mod that needs one of them may fail — report it with `coreclr-stderr.log`.
 
-Port17's own launcher screen is in Chinese (`启动游戏` = *Start the game*, `更新游戏` = *Update the game*, `导出` = *Export*).
+Port17's own launcher screen is in Chinese. Its four tabs are `启动` (*Start*), `Mod` (mods), `创意工坊` (*Steam Workshop*) and `工具` (*Tools*); `启动游戏` is *Start the game*, `更新游戏` *Update the game* (in Tools), `导出存档与日志` *Export saves and logs*.
 
 ## How it works
 
@@ -46,6 +46,7 @@ Port17's own launcher screen is in Chinese (`启动游戏` = *Start the game*, `
 - **Managed layer.** [`hooks/`](hooks/) and [`mobile/`](mobile/) load with the game as a start-up hook: runtime shims for the engine, touch input, mod import and preparation, Harmony/MonoMod support, and small per-app fixes for iOS.
 - **Workshop.** [`workshop/`](workshop/) is a Steam Workshop downloader built on SteamKit2 that runs inside the game.
 - **Launcher first (0.4.75).** The app opens on its launcher. The engine is already running on the main thread but waits for its window scene while the launcher shows this launch's JIT arena, the enabled mods (`ModsConfig.xml`) and the remembered Steam sign-in; tap `启动游戏` to hand the scene over and load the game. Create an empty `port17-engine-first.on` in the app's Documents folder to go straight into the game again. Design notes: [`docs/LAUNCHER-FIRST.md`](docs/LAUNCHER-FIRST.md).
+- **Launcher pages (0.4.76).** The launcher's `Mod` tab is native (it reads the mods' `About/About.xml` and writes `ModsConfig.xml` itself, with RimSort-style auto-sorting from the community rules file), so it works without a JIT session. The `创意工坊` tab signs in to Steam, searches the Workshop and downloads mods before the game loads: in a JIT session the engine's runtime is already up, and a small bridge (`hooks/LauncherBridge.cs` → `host/glfw`) lends it to the launcher, so the game's own Workshop window later finds the same session and download list.
 - **Build.** The IPA is produced entirely on GitHub Actions (a macOS runner) by [`host/build-ipa.sh`](host/build-ipa.sh).
 
 ## Install
@@ -72,7 +73,7 @@ Get the zip (or the files) onto the device by any of these:
 
 The first launch rewrites those game files in place for iOS (about half a minute) and then asks you to launch once more.
 
-**Updating the game (0.4.61 or later, on the phone):** when RimWorld ships a new version, update your Steam copy on the PC, pack it again, get the archive onto the phone, then **open Port17 plainly (no StikDebug)** and tap **更新游戏** (update the game) on the launcher page to pick it. Close Port17 fully and open it once to install: the archive is deleted once installed, and the old game folder is not kept either — only mods and settings are merged into the new one. **Saves, the Workshop sign-in, installed mods and the settings stay.** The first opening re-prepares the game files (about half a minute) and closes by itself; open it once more for the new version. Picked wrong? Pack the older version on the PC again and run 更新游戏 with it.
+**Updating the game (0.4.61 or later, on the phone):** when RimWorld ships a new version, update your Steam copy on the PC, pack it again, get the archive onto the phone, then **open Port17 plainly (no StikDebug)** and tap **更新游戏** (update the game) in the launcher's `工具` (*Tools*) tab to pick it. Close Port17 fully and open it once to install: the archive is deleted once installed, and the old game folder is not kept either — only mods and settings are merged into the new one. **Saves, the Workshop sign-in, installed mods and the settings stay.** The first opening re-prepares the game files (about half a minute) and closes by itself; open it once more for the new version. Picked wrong? Pack the older version on the PC again and run 更新游戏 with it.
 
 ### 4. Launch it (JIT session)
 
@@ -86,7 +87,7 @@ iOS gives an ordinary app no executable memory, and this runtime needs it for JI
 
 **SideStore (manual fallback):**
 
-1. **Once:** install StikDebug and import its pairing file; install a VPN app that provides JIT (for example LocalDevVPN), switch it on and stay on the same Wi-Fi network; import [`rw17-jit26.js`](probe/stikdebug/rw17-jit26.js) into StikDebug straight from Port17's launcher — tap **JIT 脚本** and pick StikDebug in the share sheet (or, from StikDebug's import, choose Files → On My iPad → Port17 → stikdebug). The script ships inside the IPA and is refreshed on every install; no computer needed.
+1. **Once:** install StikDebug and import its pairing file; install a VPN app that provides JIT (for example LocalDevVPN), switch it on and stay on the same Wi-Fi network; import [`rw17-jit26.js`](probe/stikdebug/rw17-jit26.js) into StikDebug straight from Port17's launcher — in its `工具` (*Tools*) tab tap **JIT 脚本** and pick StikDebug in the share sheet (or, from StikDebug's import, choose Files → On My iPad → Port17 → stikdebug). The script ships inside the IPA and is refreshed on every install; no computer needed.
 2. **Every time:** in StikDebug run `rw17-jit26` with **Port17** as the target. Port17 waits for the arena (up to 120 seconds) and then opens its launcher — tap `启动游戏` to start the game; the script window can be closed once it reports `detached`.
 
 ### 5. Mods and saves

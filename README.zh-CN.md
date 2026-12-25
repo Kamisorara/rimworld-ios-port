@@ -23,8 +23,8 @@ Port17 是一个开源兼容层，让 **RimWorld 1.7** 的 Windows（Steam）版
 | 操作 | 触控：点按、双击、长按右键、按住拖动框选、双指缩放、TapAssist、列表惯性滚动、屏幕上的“左键 / 右键”按钮、KeyWheel 按键轮盘和文本框的软键盘 |
 | 屏幕 | 仅横屏：左右两种横屏随设备自动翻转；不支持竖屏（竖屏会把游戏 UI 打坏），竖着拿设备启动时也会直接横屏 |
 | 语言 | 游戏自带的语言；内置简体中文字体和表情符号后备字体，保证中日韩文字能显示 |
-| 模组 | 随游戏加载，含 Harmony 模组；可导入 `.zip` 或文件夹形式的模组；随包附带一套社区加载顺序规则 |
-| Steam 创意工坊 | 用你的 Steam 账号登录（扫码或密码），浏览订阅，下载并安装模组；打开「在 Steam 上计时」后，游玩时长也计入 Steam |
+| 模组 | 随游戏加载，含 Harmony 模组；可导入 `.zip` 或文件夹形式的模组；启动器的「Mod」页能在进游戏前开关、拖动排序和按社区规则自动排序；随包附带一套社区加载顺序规则 |
+| Steam 创意工坊 | 用你的 Steam 账号登录（扫码或密码），浏览订阅，搜索并下载安装模组——游戏内的工坊窗口和启动器的「创意工坊」页都能做；打开「在 Steam 上计时」后，游玩时长也计入 Steam |
 | 存档 | 导入存档文件（`.rws`）；把存档和设置备份成一个 zip |
 
 ### 尚未做到
@@ -42,7 +42,8 @@ Port17 是一个开源兼容层，让 **RimWorld 1.7** 的 Windows（Steam）版
 - **图形与音频。** 通过 MoltenVK 在 Metal 上跑 Vulkan。引擎的窗口和输入代码对接一个带 UIKit 后端的 GLFW 垫片（[`host/glfw/`](host/glfw/)）；音频走 Core Audio。
 - **设备内初始化。** 首次运行时用 Mono.Cecil 原地修补游戏自己的程序集（[`setup/`](setup/)）：机器类型、系统检测，以及一小批 iOS 上不存在的 API。不需要电脑端工具。
 - **托管层。** [`hooks/`](hooks/) 和 [`mobile/`](mobile/) 以启动钩子的形式随游戏加载：面向引擎的运行时垫片、触控输入、模组导入与准备、Harmony/MonoMod 支持，以及一些针对 iOS 的小修补。
-- **创意工坊。** [`workshop/`](workshop/) 是一个基于 SteamKit2、在游戏内部运行的 Steam 创意工坊下载器。
+- **创意工坊。** [`workshop/`](workshop/) 是一个基于 SteamKit2 的 Steam 创意工坊下载器：在游戏内部的工坊窗口里用，0.4.76 起启动器的「创意工坊」页也用它。
+- **启动器优先。** 打开 app 先到启动器（启动 / Mod / 创意工坊 / 工具四页）：引擎已在主线程起来、等它的窗口场景，点「启动游戏」才转交。「Mod」页是原生的（自己读各 mod 的 `About/About.xml`、写 `ModsConfig.xml`，带 RimSort 式的社区规则自动排序），不开 JIT 也能用；「创意工坊」页在 JIT 会话里经一个小的启动器桥（[`hooks/LauncherBridge.cs`](hooks/LauncherBridge.cs) → [`host/glfw/`](host/glfw/)）借用引擎已起好的运行时去登录 Steam、搜索、下载，进游戏后工坊窗口接着用同一个会话。设计见 [`docs/LAUNCHER-FIRST.md`](docs/LAUNCHER-FIRST.md)。
 - **构建。** IPA 完全由 GitHub Actions（macOS runner）通过 [`host/build-ipa.sh`](host/build-ipa.sh) 生成。
 
 ## 安装
@@ -69,7 +70,7 @@ Port17 需要**你自己**那份 RimWorld（Steam → `steamapps/common/RimWorld
 
 首次启动会为 iOS 原地改写这些游戏文件（约半分钟），之后需要再启动一次。
 
-**更新游戏（0.4.61 起，手机直装）：** RimWorld 出了新版本时，在电脑上更新 Steam 里的游戏、重新打一个包传到手机，然后**普通打开 Port17（不跑 StikDebug）**，在启动页点 **更新游戏** 选这个包。完全关闭 Port17 再打开就自动安装（安装包装完即删，旧版目录也不再保留——只把 mod、设置并进新版）：**存档、创意工坊登录、已装的 mod 和设置都会保留**；首次打开会重新准备游戏文件（约半分钟）并自动关闭，再打开一次进新版。装错了想回退：从 PC 重新拷旧版的包再「更新游戏」一次。
+**更新游戏（0.4.61 起，手机直装）：** RimWorld 出了新版本时，在电脑上更新 Steam 里的游戏、重新打一个包传到手机，然后**普通打开 Port17（不跑 StikDebug）**，在启动器的「工具」页点 **更新游戏** 选这个包。完全关闭 Port17 再打开就自动安装（安装包装完即删，旧版目录也不再保留——只把 mod、设置并进新版）：**存档、创意工坊登录、已装的 mod 和设置都会保留**；首次打开会重新准备游戏文件（约半分钟）并自动关闭，再打开一次进新版。装错了想回退：从 PC 重新拷旧版的包再「更新游戏」一次。
 
 ### 4. 启动（JIT 会话）
 
@@ -83,7 +84,7 @@ iOS 不给普通应用可执行内存，而这个运行时的 JIT 代码需要�
 
 **SideStore 手动路线：**
 
-1. **一次性准备：** 安装 StikDebug 并导入它的设备配对文件；安装一个能提供 JIT 的 VPN 应用（例如 LocalDevVPN），打开它，并让设备连上和电脑相同的 Wi-Fi；把 [`rw17-jit26.js`](probe/stikdebug/rw17-jit26.js) 导入 StikDebug——在 Port17 启动器点「JIT 脚本」，分享面板里选 StikDebug（或在 StikDebug 的导入入口从「文件 → 我的 iPad → Port17 → stikdebug」选它）。脚本随 IPA 一起打包，每次安装自动更新，不需要电脑。
+1. **一次性准备：** 安装 StikDebug 并导入它的设备配对文件；安装一个能提供 JIT 的 VPN 应用（例如 LocalDevVPN），打开它，并让设备连上和电脑相同的 Wi-Fi；把 [`rw17-jit26.js`](probe/stikdebug/rw17-jit26.js) 导入 StikDebug——在 Port17 启动器的「工具」页点「JIT 脚本」，分享面板里选 StikDebug（或在 StikDebug 的导入入口从「文件 → 我的 iPad → Port17 → stikdebug」选它）。脚本随 IPA 一起打包，每次安装自动更新，不需要电脑。
 2. **每次启动：** 在 StikDebug 里以 **Port17** 为目标运行 `rw17-jit26`。Port17 会等待竞技场就绪（最多 120 秒），然后进入启动器，点「启动游戏」进游戏；脚本显示 `detached` 后就可以关掉它的窗口。
 
 ### 5. 模组与存档

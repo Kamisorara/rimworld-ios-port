@@ -697,6 +697,9 @@ internal static class StartupHook
 		// AndroidBackend.Open 在这条线程上构造平台，两道门由桥点亮）。失败只记日志：
 		// 桥不可用时引擎自报 "No windowing backend could start"，不至于哑崩。
 		PortHooks.IosHost.Start();
+		// 0.4.76：启动器桥——引擎模式里引擎在等场景时运行时已经起了，启动器经这座桥用 PortWorkshop 做
+		// Steam 登录与工坊下载（hooks/LauncherBridge.cs）。失败只记日志，启动器照常只是没有工坊。
+		PortHooks.LauncherBridge.Install();
 		PortDiag.StartIfRequested();
 	}
 

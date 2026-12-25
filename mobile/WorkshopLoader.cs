@@ -35,6 +35,7 @@ namespace PortMobile
 
 		private static readonly object loading = new object();
 		private static Type entry;
+		private static bool guardMade; // StartTimeGuard ran: the Process.StartTime patches are in (once)
 
 		/// <summary>PortWorkshop.Entry, loaded on first use (on the game's thread, or the update check's).</summary>
 		private static Type Entry
@@ -270,21 +271,40 @@ namespace PortMobile
 			}
 		}
 
-		/// <summary>
-		/// SteamKit2 stamps its job ids with Process.StartTime, read once when SteamClient is built (its constructor:
-		/// GetCurrentProcess().StartTime). CoreCLR has no way to read it on iOS and StartTimeCore throws
-		/// PlatformNotSupportedException, so the Workshop window could not open at all (0.4.41 on the device, twice
-		/// in one run). The value only tells SteamKit2's jobs apart, so the moment PortMobile started stands in for it.
-		/// StartTime and StartTimeCore (internal static, what the getter falls to) get a prefix each, and
-		/// GetCurrentProcess a postfix that caches the time in the Process it hands out, which is what a copy of
-		/// the getter inlined into a caller reads first. iOS only: Android reads the real one from /proc.
-		/// </summary>
-		internal static void Start(Harmony harmony)
+	/// <summary>
+	/// SteamKit2 stamps its job ids with Process.StartTime, read once when SteamClient is built (its constructor:
+	/// GetCurrentProcess().StartTime). CoreCLR has no way to read it on iOS and StartTimeCore throws
+	/// PlatformNotSupportedException, so the Workshop window could not open at all (0.4.41 on the device, twice
+	/// in one run). The value only tells SteamKit2's jobs apart, so the moment PortMobile started stands in for it.
+	/// StartTime and StartTimeCore (internal static, what the getter falls to) get a prefix each, and
+	/// GetCurrentProcess a postfix that caches the time in the Process it hands out, which is what a copy of
+	/// the getter inlined into a caller reads first. iOS only: Android reads the real one from /proc.
+	/// The guard is <see cref="StartTimeGuard"/>; it is made once, here or by the launcher's first use of the
+	/// Workshop (PortHooks.LauncherBridge), whichever comes first, and Start is a no-op after that.
+	/// </summary>
+	internal static void Start(Harmony harmony)
+	{
+		StartTimeGuard(harmony);
+	}
+
+	/// <summary>
+	/// The Process.StartTime guard of <see cref="Start"/> (iOS only, once): needed before the first SteamClient is
+	/// built, which the launcher (0.4.76) does while the game is not loaded yet.
+	/// </summary>
+	internal static void StartTimeGuard(Harmony harmony)
+	{
+		if (!OperatingSystem.IsIOS() || guardMade)
 		{
-			if (!OperatingSystem.IsIOS())
+			return;
+		}
+		lock (loading)
+		{
+			if (guardMade)
 			{
 				return;
 			}
+			guardMade = true;
+		}
 			try
 			{
 				harmony.Patch(AccessTools.PropertyGetter(typeof(System.Diagnostics.Process), nameof(System.Diagnostics.Process.StartTime)), prefix: new HarmonyMethod(typeof(WorkshopLoader), nameof(BeforeStartTime)));

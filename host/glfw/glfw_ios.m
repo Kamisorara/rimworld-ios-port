@@ -72,6 +72,69 @@ API void glfwIosSetEventSink(void (*sink)(const Port17IosEvent*))
     g_event_sink = sink;
 }
 
+// ---- 启动器桥（0.4.76）：启动器 → 托管（PortWorkshop：Steam 登录、工坊下载）----
+// hooks/LauncherBridge.cs 在启动钩里把两个入口交进来（主线程，早于引擎的 UIApplicationMain）；启动器在自己的
+// 线程上调 glfwIosLauncherCall：请求与应答都是 UTF-8 的 JSON，应答的内存由托管侧分配、用完经 release 交还。
+// 等待态里引擎已经把 CoreCLR 起好了，桥只是把入口借给启动器——不另起运行时（iOS 上 CoreCLR 单实例）。
+// 转交场景之前启动器先 glfwIosLauncherClose：之后运行时的生死不再归启动器管，不能再调进去。
+static pthread_mutex_t g_launcherGate = PTHREAD_MUTEX_INITIALIZER;
+static Port17LauncherCall g_launcherCall = NULL;
+static Port17LauncherRelease g_launcherRelease = NULL;
+
+API void glfwIosSetLauncherBridge(Port17LauncherCall call, Port17LauncherRelease release)
+{
+    pthread_mutex_lock(&g_launcherGate);
+    if (g_launcherCall == NULL) // 关桥之后不再开：运行时可能已经收走了
+    {
+        g_launcherCall = call;
+        g_launcherRelease = release;
+    }
+    pthread_mutex_unlock(&g_launcherGate);
+}
+
+API int glfwIosLauncherReady(void)
+{
+    pthread_mutex_lock(&g_launcherGate);
+    int ready = g_launcherCall != NULL;
+    pthread_mutex_unlock(&g_launcherGate);
+    return ready;
+}
+
+API int glfwIosLauncherCall(const char* request, int requestLength, char** reply, int* replyLength)
+{
+    Port17LauncherCall call;
+    if (reply == NULL || replyLength == NULL)
+        return -1;
+    *reply = NULL;
+    *replyLength = 0;
+    pthread_mutex_lock(&g_launcherGate);
+    call = g_launcherCall; // 取副本：真正的调用在锁外（里面可能等网络，不能挡住 close）
+    pthread_mutex_unlock(&g_launcherGate);
+    if (call == NULL)
+        return -1;
+    return call(request, requestLength, reply, replyLength);
+}
+
+API void glfwIosLauncherFree(char* reply)
+{
+    Port17LauncherRelease release;
+    if (reply == NULL)
+        return;
+    pthread_mutex_lock(&g_launcherGate);
+    release = g_launcherRelease;
+    pthread_mutex_unlock(&g_launcherGate);
+    if (release)
+        release(reply);
+}
+
+API void glfwIosLauncherClose(void)
+{
+    pthread_mutex_lock(&g_launcherGate);
+    g_launcherCall = NULL;
+    g_launcherRelease = NULL;
+    pthread_mutex_unlock(&g_launcherGate);
+}
+
 static int64_t boot_ms(void)
 {
     struct timespec ts;

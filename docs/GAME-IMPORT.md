@@ -15,8 +15,8 @@
 
 **进设备的口子（0.2.6 起，任选其一）**：
 
-- **app 内「更新游戏」按钮（不依赖 Files 文件夹，0.4.61 前叫「导入 zip」）**：启动页点
-  「更新游戏」→ 系统文件选择器里挑 `port17-game.zip`（iCloud/隔空投送到手的/别的 app 文件夹
+- **app 内「更新游戏」按钮（不依赖 Files 文件夹，0.4.61 前叫「导入 zip」；0.4.76 起在启动器的
+  「工具」页，启动页也有入口）**：点「更新游戏」→ 系统文件选择器里挑 `port17-game.zip`（iCloud/隔空投送到手的/别的 app 文件夹
   都行）→ 拷成 `Documents/port17-game.zip` 后立即安装。Files 里看不到 Port17 文件夹时这是正路。
 - **「打开方式 → Port17」**：文件 app 里点 `port17` 开头的 zip → 分享 → 打开方式 →
   Port17，冷启动收件自动安装（`Documents/Inbox`）。
@@ -52,7 +52,7 @@ zip 安装语义：`Documents/game` 已有而新 zip 又到 = **换新版**（�
 
 ### 更新游戏（启动器页直装，0.4.61 起）
 
-不用回电脑：普通打开 Port17（**不跑 StikDebug**——不进游戏的那一页就是启动器），点
+不用回电脑：普通打开 Port17（**不跑 StikDebug**——不进游戏的那一页就是启动器），到「工具」页点
 **更新游戏**（即原来的「导入 zip」，同一件事：选一个游戏包 zip → 拷成
 `Documents/port17-game.zip` → 立即安装）。电脑上更新 RimWorld 后重新打包，隔空投送/网盘
 传到手机都行。装好后提示重启：完全关闭 Port17 再打开，app 自动解压安装（**旧版不保留**：
@@ -129,14 +129,16 @@ JIT 路线要的 StikDebug 脚本随 IPA 一起打包（`build-ipa.sh` 6.08 → 
 
 **LiveContainer（推荐，一键 JIT，0.4.72 起）**：IPA 打包时已经把当前包的 `rw17-jit26.js` 以 base64 写进 app bundle 根的 `LCAppInfo.plist`（`jitLaunchScriptJs` + `isJITNeeded=YES`），LC 第一次加载 app 就带着脚本。把 Port17 IPA 装进 LiveContainer 后**先普通打开一次**（不用开 JIT；没有游戏也能进启动器）让它按内容刷新；启动器「LC 一键 JIT」卡片显示「已配置，请关闭后从 LC 重新打开」。若 LiveContainer 已经打开过，**完全关闭 LiveContainer 再打开一次**，让它重新读 app 列表（旧内存模型可能没有脚本键）。之后在 LiveContainer 里长按 Port17 → **Settings → Launch with JIT** 打开（JIT Enabler 选 StikDebug），点 Run 即可：LC 会把脚本经 `stikjit://enable-jit?...&script-data=...` 交给 StikDebug，StikDebug 按 PID attach 并跑脚本，不再需要手动分享脚本或用 StikDebug 拉起 app。脚本随包更新时，下次普通启动会自动重写 base64。
 
-**SideStore 手动路线**：开 Port17 后在启动器点「JIT 脚本」，分享面板里选 StikDebug 导入；或在 StikDebug 的导入入口从「文件 → 我的 iPad → Port17 → stikdebug」选 `rw17-jit26.js`。不需要电脑隔空投送。
+**SideStore 手动路线**：开 Port17 后在启动器「工具」页点「JIT 脚本」，分享面板里选 StikDebug 导入；或在 StikDebug 的导入入口从「文件 → 我的 iPad → Port17 → stikdebug」选 `rw17-jit26.js`。不需要电脑隔空投送。
 
-## 启动（启动器优先，0.4.75 起；0.4.73 / 0.4.74 两个包在 JIT 会话里都直接进游戏，没出启动器）
+## 启动（启动器优先，0.4.75 起真机通过；0.4.76 起启动器四页）
 
 **Documents/game 里放了 RimWorld.dll 且已改写，app 打开先进启动器**（设计见
 [LAUNCHER-FIRST.md](LAUNCHER-FIRST.md)）：引擎照旧在主线程起来了（它的 UIApplicationMain 是进程里
-唯一的一次），但 scene 先交给启动器窗口，引擎在后台等 scene、不装载；卡片显示本次的 JIT 竞技场 /
-调试器、游戏文件、`ModsConfig.xml` 的启用与缺失、Steam 记住的登录。点「启动游戏」才把 scene 转交
+唯一的一次），但 scene 先交给启动器窗口，引擎在后台等 scene、不装载。启动器有四页：**启动**（本次的
+JIT 竞技场 / 调试器、游戏文件、Mod 启用对账、Steam 记住的登录、上次会话、LC 一键 JIT 六张卡 + 「启动游戏」）、
+**Mod**（开关 / 排序，见下）、**创意工坊**（Steam 登录、搜索与下载）、**工具**（更新游戏 / 导出 / 日志 / JIT 脚本）。
+点「启动游戏」才把 scene 转交
 引擎：引擎的 iOS 窗口后端（Waylith.Windowing 的 Backends.IOS，5041）要求主线程、自己建
 UIWindowScene/CAMetalLayer，走 VK_EXT_metal_surface + 我们的 libvulkan→MoltenVK。预期过程：
 黑屏较久（引擎装载 + Assets/Data 加载，stdout 顺序落 port17-ui.log），然后出画面。
@@ -144,11 +146,24 @@ scene 能不能先到启动器，取决于宿主的「场景闸」有没有在 U
 
 退路：文件 app 里在 Port17 的 Documents 下建空文件 `port17-engine-first.on`，下次启动不给场景闸上弦，
 UIKit 直接把 scene 连给引擎（0.4.72 及之前"打开即进引擎"的老路）。诊断保持（`port17-diag.on`）仍是"不拉引擎、
-不跑 setup，直接启动器"，导入导出与诊断探针都在那里做；启动器等待态里这些按钮会说明为什么现在不做。
+不跑 setup，直接到纯诊断界面"，导入导出与诊断探针都在那里做。启动器等待态里「更新游戏」会说明现在
+不能换游戏（引擎已在内存里），导出与日志照常。
 
 引擎返回（失败或游戏退出）自动落回启动器（本进程 CoreCLR 已用掉，「启动游戏」只会指引重开），
 port17-ui.log 回放把过程摆上屏。删掉/改名 Documents/game 再开 app = 回到纯诊断界面
-（三角形/探针/音频/库自检）。
+（三角形/探针/音频/库自检，开发测试用的那些按钮只在那里还有）。
+
+**Mod 页（0.4.76 起，不依赖 JIT）**：列的是 `game/Data`（官方）与 `game/Mods` 里的 mod，分「已启用（加载顺序）」
+「未启用」，外加「启用了却没有目录」「游戏不认的目录」两种提醒。拨右边的开关即改即存（写的就是
+`Config/ModsConfig.xml`，第一次改之前留一份原件 `.orig`，之后每次留上一版 `.bak`）；「调整顺序」进拖动模式，
+「完成」退出；「自动排序」按 RimSort 的社区规则库排并出报告；「恢复默认」只留核心与官方内容；点一行看详情
+（packageId、依赖在不在、加载先后）；向左滑把一个 mod 移到 `Documents/mods-trash/`（想恢复就挪回 `Mods/`）。
+还没进过游戏时 `ModsConfig.xml` 没生成，这一页只报「找到 N 个 mod，还没进过游戏」。
+
+**创意工坊页（0.4.76 起，要 JIT 会话）**：登录 Steam 可以扫码（Steam 手机 App）或账号密码（密码只用这一次、
+不保存；记住的是 Steam 发的登录令牌，在 app 私有目录，「退出登录」会删掉），要 Steam Guard 验证码时出验证码框。
+搜到 mod 点一条即加入下载列表并勾选，「下载 / 更新选中（n）」开始；「我的订阅」「检查更新」列出你订阅的 /
+已装的工坊 mod。下载好的 mod 在 Mod 页的「未启用」里，要自己去打开。普通打开（无 JIT）时这一页只有一张说明卡。
 
 预期日志链（port17-ui.log）：`安装：port17-game.zip 找到…` → `安装：game 就位` →
 `[scene gate] 开闸` → `引擎模式：…场景先给启动器` → `==== 引擎启动` → `初始化 CoreCLR` →

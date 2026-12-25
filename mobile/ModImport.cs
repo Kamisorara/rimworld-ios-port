@@ -1152,5 +1152,41 @@ namespace PortMobile
 			}
 			ModImport.Report(all, "");
 		}
+
+		// ---- the launcher (0.4.76): PortWorkshop.Launcher runs in the engine's runtime while the game is not loaded ----
+
+		/// <summary>
+		/// The launcher's language, for what the Workshop says while the game's own is not loaded (iOS: the launcher is
+		/// the first screen and the game loads only when the player starts it). Withdrawn by LauncherClosing.
+		/// </summary>
+		public static void SetLauncherLanguage(bool chinese)
+		{
+			Texts.LauncherChinese = chinese;
+		}
+
+		/// <summary>The launcher hands the scene to the game: from here the game's own language decides again.</summary>
+		public static void LauncherClosing()
+		{
+			Texts.LauncherChinese = null;
+		}
+
+		/// <summary>
+		/// What an Install outcome did, in lines for the launcher ("imported: …", "updated: …", "not imported: …"), which
+		/// has no game window to show Report's box in.
+		/// </summary>
+		public static List<string> Describe(object outcome)
+		{
+			var lines = new List<string>();
+			if (!(outcome is ModImport.Outcome one))
+			{
+				return lines;
+			}
+			lines.AddRange(one.Imported.Select(name => "imported: " + name));
+			lines.AddRange(one.Updated.Select(name => "updated: " + name));
+			lines.AddRange(one.Beside.Select(name => "beside: " + name));
+			lines.AddRange(one.Problems.Select(name => "not imported: " + name));
+			lines.AddRange(one.PrepProblems.Select(name => "unprepared: " + name));
+			return lines;
+		}
 	}
 }

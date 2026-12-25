@@ -134,6 +134,13 @@ CONTROL 0x2, ALT 0x4, SUPER 0x8, CAPS_LOCK 0x10, NUM_LOCK 0x20。窗口属性/�
 - `glfwIosEditorAction()`：软键盘 Done/换行 → managed 模式记 type 5 / 普通模式 Enter 按下+抬起
 - `glfwIosApplicationEvent(int)`：前后台/焦点通知（后台 = EV_WINDOW_TERM + 失焦；回前台 = INIT + 得焦）
 - `glfwIosViewResized()`：旋转/分屏改变 bounds 后调用
+- **启动器桥（0.4.76）**：`hooks/LauncherBridge.cs` 在启动钩里（主线程，早于引擎的 `UIApplicationMain`）调
+  `glfwIosSetLauncherBridge(call, release)` 交进两个 Cdecl 指针；启动器（`launcher_steam.m`）在自己的串行队列上
+  调 `glfwIosLauncherCall(request, requestLength, &reply, &replyLength)`（0 = `*reply` 是 UTF-8 JSON、
+  `*replyLength` 字节、不带 NUL，用完 `glfwIosLauncherFree` 交还；-1 = 没有桥；**不得在主线程调**，托管那边可能
+  等网络），`glfwIosLauncherReady()` 问桥在不在，`glfwIosLauncherClose()` 关桥（场景转交引擎或引擎跑完时；之后再
+  `glfwIosSetLauncherBridge` 不生效）。等待态里引擎已经把 CoreCLR 起好，桥只是把入口借给启动器，不另起运行时。
+  设计见 [LAUNCHER-FIRST.md](LAUNCHER-FIRST.md)。
 
 线程模型与安卓相同：UIKit 主线程只入队（mutex），引擎/轮询线程 drain 并回调；
 glfwWaitEvents 用条件变量阻塞。

@@ -621,8 +621,9 @@ namespace PortMobile
 		}
 	}
 
-	/// <summary>A small JSON reader: objects become Dictionary&lt;string, object&gt;, arrays List&lt;object&gt;, numbers double.</summary>
-	internal static class MiniJson
+	/// <summary>A small JSON reader: objects become Dictionary&lt;string, object&gt;, arrays List&lt;object&gt;, numbers double.
+	/// Public for the Workshop's launcher entry (PortWorkshop.Launcher, 0.4.76), which reads the host's requests with it.</summary>
+	public static class MiniJson
 	{
 		public static object Parse(string text)
 		{
