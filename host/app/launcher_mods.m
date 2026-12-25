@@ -897,9 +897,9 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
     for (P17SortEntry *e in entries) {
         P17Mod *m = e.mod;
         for (NSString *id in [m.after arrayByAddingObjectsFromArray:m.forceAfter])
-            P17Link(find(id), e, nil, counts);
+            P17Link(find(id), e, P17SortSourceMod, counts);
         for (NSString *id in [m.before arrayByAddingObjectsFromArray:m.forceBefore])
-            P17Link(e, find(id), nil, counts);
+            P17Link(e, find(id), P17SortSourceMod, counts);
         for (NSString *id in m.dependencies) {
             P17SortEntry *dep = find(id);
             BOOL contradicts = NO;
