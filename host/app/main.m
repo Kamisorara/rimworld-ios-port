@@ -5,6 +5,9 @@
 // cards (jit mode, setup, mods) — and the log plumbing live in launcher.m; the sinks are
 // installed from main() before UIApplicationMain, so the engine mode still gets its log
 // lines to disk (Documents/port17-ui.log survives crashes; Files app can take them out).
+// 0.4.73 launcher first: in engine mode the scene goes to the launcher until the player taps
+// 「启动游戏」 (SceneDelegate below); the engine keeps waiting for its willConnect exactly as it
+// did at launch, so its UIApplicationMain stays the only one and the main-thread rule holds.
 #import <UIKit/UIKit.h>
 #include <signal.h>
 #include <stdio.h>
@@ -26,6 +29,9 @@
 // delegate），我们的启动器也跟着搬到 scene 里，否则清单在而窗口不走 scene = 黑屏。
 @interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property (strong, nonatomic) UIWindow *window;
+@property (strong, nonatomic) LauncherVC *launcherVC; // 启动器优先：引擎等场景时的前门
+@property (nonatomic) BOOL handedOver;                // 场景只转交一次
+- (void)handOverToEngine:(UIScene *)scene session:(UISceneSession *)session options:(UISceneConnectionOptions *)options;
 @end
 
 @implementation SceneDelegate
@@ -71,10 +77,53 @@ static void engine_hold_background_task(void)
     append_log("🛡️ 引擎后台断言已持有（熄屏/切走时在途 GPU 工作有约 30 秒完成窗口）");
 }
 
-// 启动器「启动游戏」按钮（诊断模式的大线程引擎尝试）的熄屏保护入口：正式引擎路（自动
-// 进引擎）由上面的 scene 转交分支持有断言；这条入口保证诊断尝试从点击起也有同样的
-// DEVICE_LOST 保护（engineTapped 在主线程上调，UIApplication API 要求主线程）。
+// 启动器「启动游戏」按钮（旧诊断模式的大线程引擎尝试）的熄屏保护入口：正式引擎路由
+// scene 转交分支持有断言；这条入口保证诊断尝试从点击起也有同样的 DEVICE_LOST 保护
+//（engineTapped 在主线程上调，UIApplication API 要求主线程）。
 void port17_launcher_hold_bg_task(void) { engine_hold_background_task(); }
+
+// 前后台通报 + 回前台补持断言（原来内联在转交分支里；启动器优先后从场景连上起就要跟，
+// 引擎的 audio 看门狗靠它区分"后台显示链接停"和"帧停摆"）。
+static void engine_observe_lifecycle(void)
+{
+    if (g_bgTaskObserver)
+        return;
+    g_bgTaskObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationDidBecomeActiveNotification
+                    object:nil queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *_) {
+                    wa_port17_set_active(1);
+                    engine_hold_background_task();
+                }];
+    g_inactiveObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationDidEnterBackgroundNotification
+                    object:nil queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *_) { wa_port17_set_active(0); }];
+}
+
+// 场景转交引擎（只转一次）：启动器窗口退场，WaylithSceneDelegate 实例化并补发 willConnect。
+- (void)handOverToEngine:(UIScene *)scene session:(UISceneSession *)session options:(UISceneConnectionOptions *)options
+{
+    if (_handedOver)
+        return;
+    _handedOver = YES;
+    engine_observe_lifecycle(); // 幂等：启动器优先后 willConnect 已挂过，退路分支在这里补上
+    Class waylith = NSClassFromString(@"WaylithSceneDelegate");
+    if (waylith == NULL)
+    {
+        append_log("❌ 场景转交失败：WaylithSceneDelegate 不在了（引擎已退出？）——重开 app");
+        return;
+    }
+    append_log("⚠️ scene 转交引擎（WaylithSceneDelegate 在，实例化并转发 willConnect）");
+    self.window.hidden = YES; // 启动器退场；引擎在同一 scene 里建自己的窗口（IOSWindow/CAMetalLayer）
+    // 先持断言再转交（此时 UIApplicationMain 已在跑，sharedApplication 可用）
+    engine_hold_background_task();
+    engine_main_heartbeat();
+    id engineDelegate = [[waylith alloc] init];
+    scene.delegate = engineDelegate;
+    if ([engineDelegate respondsToSelector:@selector(scene:willConnectToSession:options:)])
+        [engineDelegate scene:scene willConnectToSession:session options:options];
+}
 
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options
 {
@@ -86,25 +135,25 @@ void port17_launcher_hold_bg_task(void) { engine_hold_background_task(); }
     Class waylith = NSClassFromString(@"WaylithSceneDelegate");
     if (waylith != NULL)
     {
-        append_log("⚠️ scene 转交引擎（WaylithSceneDelegate 在，实例化并转发 willConnect）");
-        // 先持断言再转交（此时 UIApplicationMain 已在跑，sharedApplication 可用）
-        engine_hold_background_task();
-        engine_main_heartbeat();
-        g_bgTaskObserver = [[NSNotificationCenter defaultCenter]
-            addObserverForName:UIApplicationDidBecomeActiveNotification
-                        object:nil queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(NSNotification *_) {
-                        wa_port17_set_active(1);
-                        engine_hold_background_task();
-                    }];
-        g_inactiveObserver = [[NSNotificationCenter defaultCenter]
-            addObserverForName:UIApplicationDidEnterBackgroundNotification
-                        object:nil queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(NSNotification *_) { wa_port17_set_active(0); }];
-        id engineDelegate = [[waylith alloc] init];
-        scene.delegate = engineDelegate;
-        if ([engineDelegate respondsToSelector:@selector(scene:willConnectToSession:options:)])
-            [engineDelegate scene:scene willConnectToSession:session options:options];
+        // 启动器优先（0.4.73）：引擎的 UIApplicationMain 在跑、在等它的 WaylithSceneDelegate 收到
+        // willConnect；这里先把启动器窗口盖到同一个 scene 上，场景扣到玩家点「启动游戏」再转交。
+        // 七跑的铁证是"不转交 = 引擎永远等 StartApplication"，没有超时——正好拿来当前门。
+        if ([NSFileManager.defaultManager fileExistsAtPath:port17_engine_first_path()])
+        {
+            append_log("port17-engine-first.on 在：不进启动器，直接转交场景（老路：打开即进引擎）");
+            [self handOverToEngine:scene session:session options:options];
+            return;
+        }
+        engine_observe_lifecycle();
+        [UIApplication sharedApplication].idleTimerDisabled = YES; // 读启动器时不熄屏；引擎接管后自己管
+        self.launcherVC = [[LauncherVC alloc] init];
+        self.launcherVC.engineWaiting = YES;
+        __weak SceneDelegate *ws = self;
+        self.launcherVC.startHandler = ^{ [ws handOverToEngine:scene session:session options:options]; };
+        self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+        self.window.rootViewController = self.launcherVC;
+        [self.window makeKeyAndVisible];
+        append_log("启动器优先：引擎已就位在等场景，先出启动器——点「启动游戏」转交");
         return;
     }
     append_log("诊断 scene 连接（WaylithSceneDelegate 不在 = 引擎没跑，启动器）");
@@ -395,36 +444,43 @@ int main(int argc, char *argv[])
                 int rc = port17_run_setup([[NSBundle mainBundle].bundlePath UTF8String], gameDir);
                 boot_log([NSString stringWithFormat:@"setup 返回 %d——%@",
                     rc,
-                    rc == 0 ? @"改写完成，请彻底关闭 app（上划划掉）再打开，即进引擎"
+                    rc == 0 ? @"改写完成，请彻底关闭 app（上划划掉）再打开：进启动器，点「启动游戏」进引擎"
                            : @"改写没完成（原因在上面日志），可重试或换打包好的 zip"]);
                 if (rc == 0) {
                     port17_launcher_note_clr_spent();
-                    append_log("✅ 游戏文件改写完成——app 几秒后自动关闭，重新打开即进引擎");
+                    append_log("✅ 游戏文件改写完成——app 几秒后自动关闭，重新打开进启动器，点「启动游戏」进引擎");
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)),
                                    dispatch_get_main_queue(), ^{
-                        boot_log(@"setup 完成后自动关闭（重新打开即引擎模式）");
+                        boot_log(@"setup 完成后自动关闭（重新打开进启动器）");
                         exit(0);
                     });
                 }
                 else
                     append_log("⚠️ setup 没有完成——按日志里的原因处理（重开 app 会再试一次）");
             } else {
-                // 自动进引擎（回退裁决 2026-11-23）：IOS 后端 + 主线程是唯一有真机工时的
+                // 引擎模式（0.4.73 起"启动器优先"）：IOS 后端 + 主线程仍是唯一有真机工时的
                 // 引擎路（0.3.6 出图/可玩/JIT 全在这条链上，M4 触控六件套本就为它设计）。
-                // v2（AndroidPlatform + 大线程 + 桥）六个环节零设备验证——回退成开关：
-                // engine.c 不再置 WAYLITH_BACKEND、IosHost 桥不点亮（AndroidBackend.Open
-                // 的 IsInitialized 门过不去，IOS 后端自然赢），v10 补丁在这条路上休眠无害。
-                // v2 待 IOS 路还清出图/触控/JIT 欠账后再单独开闸（engine.c 置 env + launcher
-                // 点「启动游戏」喂层，代码全在）。
-                boot_log(@"引擎模式：游戏目录在且已改写，主线程直接跑引擎（宿主 UIKit 退位）");
+                // 与 0.4.0 回退裁决的区别只在场景：SceneDelegate 收到 willConnect 先盖启动器，
+                // 玩家点「启动游戏」才转交——引擎的 UIApplicationMain 仍是进程里第一次也是
+                // 唯一一次（不碰 UIKit 双 UIApplicationMain 的未知数），主线程规矩不变。
+                // 退路：Documents/port17-engine-first.on 在 = 立即转交（老路）。v2（AndroidPlatform
+                // + 大线程 + 桥）仍关着（engine.c 不置 WAYLITH_BACKEND，v10 补丁休眠无害）。
+                boot_log(@"引擎模式：游戏目录在且已改写，主线程跑引擎；场景先给启动器，点「启动游戏」转交");
                 const char *bundle = [[NSBundle mainBundle].bundlePath UTF8String];
                 const char *home = [NSHomeDirectory() UTF8String];
                 int rc = run_engine(bundle, home);
                 char s[64];
                 snprintf(s, sizeof(s), "引擎 rc %d", rc);
                 port17_status_set(home, "session_last", s);
-                boot_log([NSString stringWithFormat:@"引擎模式结束（run_engine 返回 %d）——落回启动器", rc]);
+                port17_launcher_note_engine_done();
+                boot_log([NSString stringWithFormat:@"引擎模式结束（run_engine 返回 %d）——落回启动器（本进程 CoreCLR 已用掉，只能指引重开）", rc]);
             }
+        }
+        else {
+            // 没走引擎分支（诊断保持 / 游戏不在）：竞技场不拿，状态如实写——卡片别把上一次的
+            // granted 当成本次的。
+            port17_status_set([NSHomeDirectory() UTF8String], "jit_arena",
+                              diagHold ? "skipped（诊断保持）" : "skipped（游戏不在）");
         }
 
         boot_log(@"UIApplicationMain 开始");

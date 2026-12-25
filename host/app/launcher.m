@@ -49,6 +49,7 @@ static __weak LauncherVC *g_live = nil;
 @property (nonatomic) BOOL probeRan;
 @property (nonatomic) BOOL engineRan;
 - (void)refreshCards;
+- (BOOL)refuseWhileEngineWaits:(NSString *)what;
 @end
 
 // ---- 日志地基（原 main.m 的 M1 规矩原样带过来）----
@@ -150,9 +151,19 @@ NSString *port17_diag_hold_path(void)
     return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/port17-diag.on"];
 }
 
+// 退路开关：在 = SceneDelegate 收到场景立即转交引擎（0.4.72 及之前"打开即进引擎"的老路）。
+NSString *port17_engine_first_path(void)
+{
+    return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/port17-engine-first.on"];
+}
+
 // setup 用掉本进程 CoreCLR 的标记（main() 的 setup 分支打，引擎按钮读）。
 static BOOL g_clrSpentBySetup = NO;
 void port17_launcher_note_clr_spent(void) { g_clrSpentBySetup = YES; }
+
+// 引擎在本进程跑完（run_engine 返回）的标记：之后落的启动器里「启动游戏」只能指引重开。
+static BOOL g_engineDone = NO;
+void port17_launcher_note_engine_done(void) { g_engineDone = YES; }
 
 // 引擎会话进行中（引擎线程生命周期；SceneDelegate 的后台断言按它决定要不要持有——
 // 引擎渲染进宿主 CAMetalLayer，熄屏/切走的 GPU 窗口保护与旧引擎模式同需求）。
@@ -211,25 +222,6 @@ static void *probe_thread(void *unused)
     snprintf(buf, sizeof(buf), "run_probe 返回 %d", rc);
     append_log(buf);
     return NULL;
-}
-
-static int engine_thread(void)
-{
-    boot_log(@"engine 线程启动（16MB 栈）");
-    g_engineRunning = YES;
-    const char *bundle = [[NSBundle mainBundle].bundlePath UTF8String];
-    const char *home = [NSHomeDirectory() UTF8String];
-    port17_install_game_zip(home); // 诊断模式里丢进来的 zip 也装上（装完再判定）
-    int rc = run_engine(bundle, home);
-    g_engineRunning = NO;
-    char buf[64];
-    snprintf(buf, sizeof(buf), "run_engine 返回 %d", rc);
-    append_log(buf);
-    // 上次会话留档（启动器「上次引擎会话」卡片的数据源；崩溃另有信号打点）
-    char s[64];
-    snprintf(s, sizeof(s), "引擎会话 rc %d", rc);
-    status_store_set("session_last", s);
-    return rc;
 }
 
 static int run_probe_thread(void)
@@ -644,6 +636,223 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
             @"请关闭后从 LC 重新打开（长按 app → Settings → Launch with JIT）";
 }
 
+// ---- 启动器优先：引擎起来之前就能读到的三样东西（全是文件，不碰 CoreCLR）----
+//
+// ModsConfig.xml：Application.persistentDataPath = Documents/AppData/LocalLow/<公司>/<产品>（setup 的
+// GetLocalAppDataLow 改道，落在 game/ 之外、换版保留——0.4.61 复审）。<activeMods><li>packageId</li>…
+// 就是启用列表与加载顺序；Mods/ 在 game/Mods。公司/产品名不在宿主里写死，走两层目录找。
+// Steam 的记住登录在 app 私有目录（Session.WriteLogin：第一行账号、第二行 refresh token）。
+// 启动器这一轮只读不改：开关/排序/导入是下一步。
+
+@interface ModsConfigParser : NSObject <NSXMLParserDelegate>
+@property (strong, nonatomic) NSMutableArray<NSString *> *active;
+@end
+
+@implementation ModsConfigParser
+{
+    BOOL _inActive, _inLi;
+    NSMutableString *_text;
+}
+
+- (instancetype)init
+{
+    if ((self = [super init]))
+        _active = [NSMutableArray array];
+    return self;
+}
+
+- (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)element
+    namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qualifiedName
+    attributes:(NSDictionary<NSString *, NSString *> *)attributes
+{
+    (void)parser; (void)namespaceURI; (void)qualifiedName; (void)attributes;
+    if ([element isEqualToString:@"activeMods"]) {
+        _inActive = YES;
+    } else if (_inActive && [element isEqualToString:@"li"]) {
+        _inLi = YES;
+        _text = [NSMutableString string];
+    }
+}
+
+- (void)parser:(NSXMLParser *)parser foundCharacters:(NSString *)string
+{
+    (void)parser;
+    if (_inLi)
+        [_text appendString:string];
+}
+
+- (void)parser:(NSXMLParser *)parser didEndElement:(NSString *)element
+    namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qualifiedName
+{
+    (void)parser; (void)namespaceURI; (void)qualifiedName;
+    if ([element isEqualToString:@"li"] && _inLi) {
+        NSString *packageId = [_text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (packageId.length)
+            [_active addObject:packageId];
+        _inLi = NO;
+    } else if ([element isEqualToString:@"activeMods"]) {
+        _inActive = NO;
+    }
+}
+@end
+
+// About/About.xml 只要 <name> 与 <packageId>（Mods/ 下每个 mod 一份，都是叶子文本）。
+@interface AboutParser : NSObject <NSXMLParserDelegate>
+@property (strong, nonatomic) NSString *name;
+@property (strong, nonatomic) NSString *packageId;
+@end
+
+@implementation AboutParser
+{
+    NSString *_want;
+    NSMutableString *_text;
+}
+
+- (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)element
+    namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qualifiedName
+    attributes:(NSDictionary<NSString *, NSString *> *)attributes
+{
+    (void)parser; (void)namespaceURI; (void)qualifiedName; (void)attributes;
+    if ([element isEqualToString:@"name"] || [element isEqualToString:@"packageId"]) {
+        _want = element;
+        _text = [NSMutableString string];
+    }
+}
+
+- (void)parser:(NSXMLParser *)parser foundCharacters:(NSString *)string
+{
+    (void)parser;
+    if (_want)
+        [_text appendString:string];
+}
+
+- (void)parser:(NSXMLParser *)parser didEndElement:(NSString *)element
+    namespaceURI:(NSString *)namespaceURI qualifiedName:(NSString *)qualifiedName
+{
+    (void)parser; (void)namespaceURI; (void)qualifiedName;
+    if (_want && [element isEqualToString:_want]) {
+        NSString *value = [_text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if ([element isEqualToString:@"name"])
+            self.name = value;
+        else
+            self.packageId = value;
+        _want = nil;
+    }
+}
+@end
+
+static NSString *port17_mods_config_path(void)
+{
+    NSString *low = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/AppData/LocalLow"];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    for (NSString *company in [fm contentsOfDirectoryAtPath:low])
+    {
+        NSString *companyDir = [low stringByAppendingPathComponent:company];
+        NSString *direct = [companyDir stringByAppendingPathComponent:@"Config/ModsConfig.xml"];
+        if ([fm fileExistsAtPath:direct])
+            return direct;
+        for (NSString *product in [fm contentsOfDirectoryAtPath:companyDir])
+        {
+            NSString *nested = [[companyDir stringByAppendingPathComponent:product]
+                stringByAppendingPathComponent:@"Config/ModsConfig.xml"];
+            if ([fm fileExistsAtPath:nested])
+                return nested;
+        }
+    }
+    return nil;
+}
+
+// 一个 mod 目录（About/About.xml 在）→ packageId 与名字。没有 packageId 的目录 RimWorld 自己也排不进序列。
+static BOOL port17_mod_at(NSString *dir, NSString **packageId, NSString **name)
+{
+    NSData *data = [NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"About/About.xml"]];
+    if (!data)
+        return NO;
+    AboutParser *about = [AboutParser new];
+    NSXMLParser *xml = [[NSXMLParser alloc] initWithData:data];
+    xml.delegate = about;
+    [xml parse];
+    if (about.packageId.length == 0)
+        return NO;
+    if (packageId) *packageId = about.packageId;
+    if (name) *name = about.name.length ? about.name : about.packageId;
+    return YES;
+}
+
+// 「Mod」卡的正文：启用数（含官方内容）、Mods/ 里未启用的、启用了却找不到目录的（ludeon.* 官方内容
+// 不算缺）。Mods/ 允许套一层目录（工坊原样 / 整合包常见）：没有 About/About.xml 的目录当容器往下找。
+static NSString *port17_mods_summary(NSString *gameDir, NSString *configPath, int *activeOut, int *missingOut)
+{
+    NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    if (configPath)
+    {
+        ModsConfigParser *config = [ModsConfigParser new];
+        NSXMLParser *xml = [[NSXMLParser alloc] initWithData:[NSData dataWithContentsOfFile:configPath]];
+        xml.delegate = config;
+        [xml parse];
+        ids = config.active ?: ids;
+    }
+    NSMutableDictionary<NSString *, NSString *> *installed = [NSMutableDictionary dictionary]; // 小写 packageId → 名字
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *queue = [NSMutableArray array];
+    if (gameDir)
+        [queue addObject:[gameDir stringByAppendingPathComponent:@"Mods"]];
+    while (queue.count)
+    {
+        NSString *dir = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        NSString *packageId = nil, *name = nil;
+        if (port17_mod_at(dir, &packageId, &name))
+            installed[packageId.lowercaseString] = name;
+        else
+            for (NSString *sub in [fm contentsOfDirectoryAtPath:dir])
+            {
+                NSString *path = [dir stringByAppendingPathComponent:sub];
+                if ([fm fileExistsAtPath:path isDirectory:NULL])
+                    [queue addObject:path];
+            }
+    }
+    NSMutableSet *activeSet = [NSMutableSet set];
+    for (NSString *packageId in ids)
+        [activeSet addObject:packageId.lowercaseString];
+    int inactive = 0;
+    for (NSString *key in installed)
+        if (![activeSet containsObject:key])
+            inactive++;
+    int missing = 0;
+    for (NSString *packageId in ids)
+        if (![installed objectForKey:packageId.lowercaseString] && ![packageId hasPrefix:@"ludeon."])
+            missing++;
+    int active = (int)ids.count;
+    if (activeOut) *activeOut = active;
+    if (missingOut) *missingOut = missing;
+    if (!gameDir)
+        return @"游戏不在";
+    if (!configPath)
+        return @"Config/ModsConfig.xml 不在（首次进游戏后生成）";
+    NSString *text = [NSString stringWithFormat:@"已启用 %d · 未启用 %d", active, inactive];
+    if (missing)
+        text = [text stringByAppendingFormat:@" · 缺目录 %d", missing];
+    return text;
+}
+
+// Steam 记住的登录（Session.WriteLogin：账号一行、refresh token 一行）。只报"记住了谁"：
+// 在不在线是游戏里 SteamKit2 连上之后才知道的事。
+static NSString *port17_steam_account(void)
+{
+    NSString *path = [NSHomeDirectory()
+        stringByAppendingPathComponent:@"Library/Application Support/Port17/steam/login"];
+    NSArray<NSString *> *lines = [[NSString stringWithContentsOfFile:path
+                                                            encoding:NSUTF8StringEncoding error:nil]
+        componentsSeparatedByString:@"\n"];
+    if (lines.count < 2)
+        return nil;
+    NSCharacterSet *ws = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSString *account = [lines[0] stringByTrimmingCharactersInSet:ws];
+    NSString *token = [lines[1] stringByTrimmingCharactersInSet:ws];
+    return account.length && token.length ? account : nil;
+}
+
 @implementation LauncherVC
 
 - (void)viewDidLoad
@@ -735,8 +944,8 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
         [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"?"];
 
     // ---- 状态卡片（六张：值由 refreshCards 填）----
-    NSArray *cardNames = @[@"执行模式（上次会话）", @"Setup v11 改写", @"Mod（上次会话）",
-                           @"上次引擎会话", @"本次实况", @"LC 一键 JIT"];
+    NSArray *cardNames = @[@"JIT（本次启动）", @"游戏文件", @"Mod（已启用）",
+                           @"Steam", @"上次引擎会话", @"LC 一键 JIT"];
     NSMutableArray *cards = [NSMutableArray array];
     NSMutableArray *values = [NSMutableArray array];
     NSMutableArray *dots = [NSMutableArray array];
@@ -781,7 +990,7 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
     UIButton *engineBtn = launcher_button(@"启动游戏", YES, ^(UIButton *b) { [self engineTapped:b]; });
     UIButton *importBtn = launcher_button(@"更新游戏", NO, ^(UIButton *b) { [self importTapped:b]; });
     UIButton *exportBtn = launcher_button(@"导出", NO, ^(UIButton *b) { [self exportTapped:b]; });
-    _diagBtn = launcher_button([LauncherVC diagHoldOn] ? @"下次进引擎" : @"下次诊断", NO, ^(UIButton *b) { [self diagTapped:b]; });
+    _diagBtn = launcher_button([LauncherVC diagHoldOn] ? @"下次正常" : @"下次诊断", NO, ^(UIButton *b) { [self diagTapped:b]; });
     UIButton *probeBtn = launcher_button(@".NET 探针", NO, ^(UIButton *b) { [self probeTapped:b]; });
     UIButton *jitBtn = launcher_button(@"JIT 脚本", NO, ^(UIButton *b) { [self jitScriptTapped:b]; });
     UIButton *triBtn = launcher_button(@"三角形", NO, ^(UIButton *b) { [self triangleTapped:b]; });
@@ -801,12 +1010,15 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
     }
 
     UILabel *foot = launcher_label(12, UIFontWeightRegular, UIColor.tertiaryLabelColor);
-    foot.text = @"游戏就绪时打开 app 自动进引擎；本界面只在无游戏 / 未改写 / 诊断保持时"
-                @"出现——导入导出与诊断入口。\n"
-                @"卡片展示上次会话与本次实况；「日志」随时看全文（port17-ui.log）。\n"
-                @"JIT：LiveContainer 里长按 app → Settings → Launch with JIT（脚本自动写入 "
-                "LCAppInfo.plist）；SideStore 手动路线：点「JIT 脚本」把 rw17-jit26.js 交给 "
-                "StikDebug，或 文件 → 我的 iPad → Port17 → stikdebug。";
+    foot.text = _engineWaiting
+        ? @"打开 app 先到这里：看 JIT / Mod / Steam 的实况，点「启动游戏」才进引擎（引擎在后台等场景，还没装载）。\n"
+          @"导入导出与诊断探针现在不做：点「下次诊断」后重开 app 再用。\n"
+          @"JIT：LiveContainer 里长按 app → Settings → Launch with JIT；SideStore：点「JIT 脚本」把 rw17-jit26.js 交给 StikDebug。"
+        : @"游戏不在 / 未改写 / 诊断保持时停在这里：导入导出与诊断入口；「启动游戏」会说清为什么现在不能进。\n"
+          @"卡片是本次实况（JIT 竞技场、ModsConfig.xml、Steam 登录）与上次会话；「日志」随时看全文（port17-ui.log）。\n"
+          @"JIT：LiveContainer 里长按 app → Settings → Launch with JIT（脚本自动写入 "
+          "LCAppInfo.plist）；SideStore 手动路线：点「JIT 脚本」把 rw17-jit26.js 交给 "
+          "StikDebug，或 文件 → 我的 iPad → Port17 → stikdebug。";
     foot.textAlignment = NSTextAlignmentCenter;
 
     // ---- 列布局（s2arm place() 的收窄版：居中窄列，屏窄让安全区，放不下可滚）----
@@ -892,11 +1104,17 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
     ]];
 
     // ---- 垫片接线（原 viewDidLoad 原样：日志钩子已由 main() 先装）----
-    CAMetalLayer *layer = (CAMetalLayer *)_gameView.layer;
-    layer.device = MTLCreateSystemDefaultDevice();
-    layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
-    layer.framebufferOnly = YES; // present only, no reads: the fastest path, what a game takes
-    glfwIosAttach((__bridge void *)layer, (__bridge void *)_gameView, (__bridge void *)_keyboard);
+    if (!_engineWaiting) {
+        CAMetalLayer *layer = (CAMetalLayer *)_gameView.layer;
+        layer.device = MTLCreateSystemDefaultDevice();
+        layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        layer.framebufferOnly = YES; // present only, no reads: the fastest path, what a game takes
+        glfwIosAttach((__bridge void *)layer, (__bridge void *)_gameView, (__bridge void *)_keyboard);
+    } else {
+        // 引擎的 IOS 后端自己建 IOSWindow/CAMetalLayer（0.4.23 裁决：宿主那块 layer 不在屏幕上），
+        // 垫片在正式引擎路上从不接线；等待态也不接，免得宿主层和引擎层抢同一块屏幕。
+        boot_log(@"启动器优先：不接 GLFW 垫片（引擎自己的 IOSWindow 走自己的路）");
+    }
 
     // 启动即回放既有 ui 日志：上一次会话（含抢救出的 stderr 尾部）直接可见（M1 的规矩）。
     NSString *uiPath = [NSHomeDirectory()
@@ -915,14 +1133,16 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
     // 前后台：垫片把后台当作窗口消失（fbsize 0x0，引擎当作最小化），回前台再宣布回来。
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     NSOperationQueue *main = [NSOperationQueue mainQueue];
-    [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:main
-                  usingBlock:^(NSNotification *note) { (void)note; glfwIosApplicationEvent(GLFWIOS_WILL_RESIGN_ACTIVE); }];
-    [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:main
-                  usingBlock:^(NSNotification *note) { (void)note; glfwIosApplicationEvent(GLFWIOS_DID_ENTER_BACKGROUND); }];
-    [nc addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:main
-                  usingBlock:^(NSNotification *note) { (void)note; glfwIosApplicationEvent(GLFWIOS_WILL_ENTER_FOREGROUND); }];
-    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:main
-                  usingBlock:^(NSNotification *note) { (void)note; glfwIosApplicationEvent(GLFWIOS_DID_BECOME_ACTIVE); }];
+    if (!_engineWaiting) {
+        [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:main
+                      usingBlock:^(NSNotification *note) { (void)note; glfwIosApplicationEvent(GLFWIOS_WILL_RESIGN_ACTIVE); }];
+        [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:main
+                      usingBlock:^(NSNotification *note) { (void)note; glfwIosApplicationEvent(GLFWIOS_DID_ENTER_BACKGROUND); }];
+        [nc addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:main
+                      usingBlock:^(NSNotification *note) { (void)note; glfwIosApplicationEvent(GLFWIOS_WILL_ENTER_FOREGROUND); }];
+        [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:main
+                      usingBlock:^(NSNotification *note) { (void)note; glfwIosApplicationEvent(GLFWIOS_DID_BECOME_ACTIVE); }];
+    }
 
     g_live = self;
     [self refreshCards];
@@ -932,9 +1152,15 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
 {
     [super viewDidAppear:animated];
     boot_log(@"viewDidAppear（启动器）");
+    append_log("==== Port17 M2 宿主 ====");
+    if (_engineWaiting) {
+        // 引擎的 Vulkan 实例可能已在它自己的 didFinishLaunching 里立起来：同一进程再拖一个三角形
+        // 去抢 GPU 没有意义（正式引擎路上也从不跑）。等待态只做状态与转交。
+        append_log("启动器优先：引擎已就位在等场景，三角形/探针不跑；点「启动游戏」转交");
+        return;
+    }
     if (!_triangleRan) {
         _triangleRan = YES;
-        append_log("==== Port17 M2 宿主 ====");
         append_log("Vulkan 三角形自动启动（启动器背后渲染，拖顶点；「日志」看全文）");
         run_on_big_thread(triangle_main);
     }
@@ -945,7 +1171,8 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
     [super viewDidLayoutSubviews];
     // 布局定了窗口尺寸才有效：attach 时（viewDidLoad）视图还是零尺寸，旋转/Stage
     // 变化也走这里。垫片自己判断尺寸没变就什么都不做。
-    glfwIosViewResized();
+    if (!_engineWaiting)
+        glfwIosViewResized();
 }
 
 - (void)dealloc
@@ -976,38 +1203,53 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
         stamped = [fm fileExistsAtPath:
             [NSString stringWithFormat:@"%s/port17-setup.v13.stamp", gameDir]];
 
-    // 1 执行模式（上次会话）：jit_effective + jit_arena
-    NSString *jit = port17_status_get(h, "jit_effective", v, sizeof v) ? @(v) : nil;
+    // 1 JIT（本次启动）：竞技场（main() 开头拿，引擎启动前唯一的 JIT 前提）+ 调试器接管（实时）
     NSString *arena = port17_status_get(h, "jit_arena", v, sizeof v) ? @(v) : nil;
-    NSString *jitText = jit ?: @"无记录";
-    if (arena)
-        jitText = [NSString stringWithFormat:@"%@（竞技场 %@）", jitText, arena];
+    int csdbg = port17_jit26_cs_debugged();
+    NSString *jitText = [NSString stringWithFormat:@"竞技场 %@｜调试器%@",
+                         arena ?: @"无记录",
+                         csdbg == 1 ? @"已接管" : csdbg == 0 ? @"未接管" : @"检测失败"];
+    if (_engineWaiting)
+        jitText = [jitText stringByAppendingString:@"\n引擎已就位，等「启动游戏」"];
     [self setDot:_cardDots[0] value:_cardValues[0]
-           color:(jit == nil) ? nil
-                 : [jit hasPrefix:@"JIT"] ? UIColor.systemGreenColor : port17_accent()
+           color:[arena hasPrefix:@"granted"] ? UIColor.systemGreenColor : port17_accent()
             text:jitText];
 
-    // 2 Setup v9：本次实况（戳）+ 上次结果
+    // 2 游戏文件：本次实况（在不在、改写戳）+ 上次 setup 结果
     NSString *setupLast = port17_status_get(h, "setup_last", v, sizeof v) ? @(v) : nil;
-    NSString *setupText = !game ? @"游戏不在"
-        : stamped ? @"已改写（v13 戳在）"
-        : @"未改写——下次启动先跑 setup";
+    NSString *setupText = !game ? @"不在（「更新游戏」导入）"
+        : stamped ? @"就位·已改写（v13 戳在）"
+        : @"就位·未改写（重开 app 自动跑 setup）";
     if (setupLast)
         setupText = [NSString stringWithFormat:@"%@\n上次：%@", setupText, setupLast];
     [self setDot:_cardDots[1] value:_cardValues[1]
            color:stamped ? UIColor.systemGreenColor : game ? port17_accent() : nil
             text:setupText];
 
-    // 3 Mod（上次会话）
-    BOOL hasMods = port17_status_get(h, "mods_last", v, sizeof v);
-    [self setDot:_cardDots[2] value:_cardValues[2]
-           color:hasMods ? UIColor.systemGreenColor : nil
-            text:hasMods ? @(v) : @"无记录"];
+    // 3 Mod（已启用）：ModsConfig.xml 的启用列表 + Mods/ 目录对账（引擎前就能读）；上次会话实际加载数对照
+    int active = 0, missing = 0;
+    NSString *modsText = port17_mods_summary(game ? [NSString stringWithUTF8String:gameDir] : nil,
+                                             port17_mods_config_path(), &active, &missing);
+    if (port17_status_get(h, "mods_last", v, sizeof v))
+        modsText = [modsText stringByAppendingFormat:@"\n上次加载：%@", @(v)];
+    UIColor *modsColor = !game ? nil : missing ? port17_accent() : active ? UIColor.systemGreenColor : nil;
+    [self setDot:_cardDots[2] value:_cardValues[2] color:modsColor text:modsText];
 
-    // 4 上次引擎会话：session_last，退而 coreclr_last
+    // 4 Steam：记住的登录（账号名）；在不在线是游戏里连上之后才知道的事
+    NSString *account = port17_steam_account();
+    [self setDot:_cardDots[3] value:_cardValues[3]
+           color:account ? UIColor.systemGreenColor : nil
+            text:account ? [NSString stringWithFormat:@"已记住登录：%@", account]
+                         : @"未登录（游戏内 Mod 页登录工坊）"];
+
+    // 5 上次引擎会话：session_last（退而 coreclr_last）+ 上次 JIT 生效模式
     NSString *session = port17_status_get(h, "session_last", v, sizeof v) ? @(v) : nil;
     if (!session && port17_status_get(h, "coreclr_last", v, sizeof v))
         session = [NSString stringWithFormat:@"CoreCLR %@", @(v)];
+    NSString *jitLast = port17_status_get(h, "jit_effective", v, sizeof v) ? @(v) : nil;
+    NSString *sessionText = session ?: @"无记录";
+    if (jitLast)
+        sessionText = [NSString stringWithFormat:@"%@\n%@", sessionText, jitLast];
     UIColor *sessionColor = nil;
     if (session) {
         if ([session hasPrefix:@"信号"])
@@ -1017,17 +1259,7 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
         else
             sessionColor = port17_accent();
     }
-    [self setDot:_cardDots[3] value:_cardValues[3]
-           color:sessionColor text:session ?: @"无记录"];
-
-    // 5 本次实况：游戏就位 + 调试器接管（jit26 的活凭据检测，这一刻的真相）
-    int csdbg = port17_jit26_cs_debugged();
-    NSString *cs = csdbg == 1 ? @"调试器已接管（可 JIT）"
-                 : csdbg == 0 ? @"调试器未接管（解释器路线）"
-                 : @"授权检测失败";
-    [self setDot:_cardDots[4] value:_cardValues[4]
-           color:csdbg == 1 ? UIColor.systemGreenColor : nil
-            text:[NSString stringWithFormat:@"%@｜%@", game ? @"游戏就位" : @"游戏不在", cs]];
+    [self setDot:_cardDots[4] value:_cardValues[4] color:sessionColor text:sessionText];
 
     // 6 LiveContainer 一键 JIT：本次启动的配置结果（lc_jit）
     NSString *lc = port17_status_get(h, "lc_jit", v, sizeof v) ? @(v) : nil;
@@ -1070,56 +1302,51 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
         fileExistsAtPath:port17_diag_hold_path()];
 }
 
+// 「启动游戏」：启动器优先后这是正式路——SceneDelegate 把引擎的场景扣到这一下，转交即装载。
+// 不在等待态（游戏不在 / 未改写 / 诊断保持 / 无竞技场 / 引擎已跑完）就把原因说清，别让玩家猜。
 - (void)engineTapped:(id)sender
 {
     (void)sender;
-    if (_engineRan) {
-        append_log("引擎已跑过一次；CoreCLR 单实例，重启 app 才能再跑");
+    if (_engineRan || g_engineDone) {
+        append_log("引擎已结束；CoreCLR 单实例，本进程不能再跑——上划彻底关闭 app 再打开");
         return;
     }
     if (g_clrSpentBySetup) {
-        append_log("本进程的运行时已被 setup 用掉（CoreCLR 单实例）——上划彻底关闭 app 再打开，即进引擎");
+        append_log("本进程的运行时已被 setup 用掉（CoreCLR 单实例）——上划彻底关闭 app 再打开，进启动器点「启动游戏」");
         return;
     }
-    _engineRan = YES;
-    if (_probeRan)
-        append_log("注意：探针已用过 CoreCLR——引擎的 coreclr_initialize 大概率 0x80131022，重启 app 直接点「启动游戏」最稳");
-    append_log("启动引擎（诊断尝试）：当前正式路是 IOS 后端 + 主线程自动进引擎——本大线程"
-               "尝试预期报 \"must run on the process main thread\"（IOSPlatform 的硬检查）；"
-               "正式路径 = 游戏就绪冷启动自动进。v2（AndroidPlatform 大线程 + 桥）待开闸。");
-    g_text.hidden = NO; // 引导期看得见装载日志；「日志」按钮随时收起
-    // 桥的初始实况（IosHost.Start 读）：层指针 + 屏幕比例 + 窗口物理尺寸。StartupHook 在
-    // 引擎线程上跑，此刻必然已过 viewDidLoad（层已 attach、布局已定）。
-    {
-        CAMetalLayer *layer = (CAMetalLayer *)_gameView.layer;
-        char hex[32];
-        snprintf(hex, sizeof hex, "%llX", (unsigned long long)(uintptr_t)layer);
-        setenv("PORT17_METAL_LAYER", hex, 1);
-        UIScreen *screen = _gameView.window.screen ?: UIScreen.mainScreen;
-        char scale[32];
-        snprintf(scale, sizeof scale, "%.4f", screen.nativeScale);
-        setenv("PORT17_SCREEN_SCALE", scale, 1);
-        CGSize drawable = layer.drawableSize;
-        CGSize viewPx = _gameView.bounds.size;
-        int w = (int)(drawable.width > 0 ? drawable.width : viewPx.width * screen.nativeScale);
-        int h = (int)(drawable.height > 0 ? drawable.height : viewPx.height * screen.nativeScale);
-        char size[64];
-        snprintf(size, sizeof size, "%dx%d", w, h);
-        setenv("PORT17_SCREEN_SIZE", size, 1);
-        boot_log([NSString stringWithFormat:@"宿主层实况（v2 关闸中，诊断用）：layer=0x%s，%dx%d @%.2fx",
-            hex, w, h, (double)screen.nativeScale]);
+    if (_engineWaiting && self.startHandler) {
+        _engineRan = YES;
+        [UIApplication sharedApplication].idleTimerDisabled = YES;
+        append_log("启动游戏：场景转交引擎，装载日志进 port17-ui.log（下次落回启动器时「日志」可见）");
+        boot_log(@"启动游戏：玩家点了启动，场景转交引擎");
+        void (^handOver)(void) = self.startHandler;
+        self.startHandler = nil;
+        handOver();
+        return;
     }
-    // triangle_stop 最多等 2 秒循环收尾，别冻主线程。
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-        triangle_stop();
-        run_on_big_thread(engine_thread);
-    });
-    // 诊断引擎尝试也从点击起持熄屏断言（正式引擎路由 main.m 的 scene 转交分支持有；
-    // 这里的尝试跑在大线程、没有转交分支，点击即持上，DEVICE_LOST 保护同等适用）。
-    // 主线程调（UIApplication API 要求）；g_engineRunning 置位让状态查询口径一致。
-    g_engineRunning = YES;
-    port17_launcher_hold_bg_task();
-    _revealBtn.hidden = NO; // 从现在起可以切画面/切回启动器（v2 开闸时的画面交接，平时无害）
+    const char *h = NSHomeDirectory().UTF8String;
+    char gameDir[1024];
+    if (port17_find_game(h, gameDir, sizeof gameDir) != 0) {
+        append_log("启动游戏：游戏不在——点「更新游戏」导入 zip，或 文件 → 我的 iPad → Port17 → Documents/game 放游戏文件夹");
+        return;
+    }
+    if (![NSFileManager.defaultManager fileExistsAtPath:
+            [NSString stringWithFormat:@"%s/port17-setup.v13.stamp", gameDir]]) {
+        append_log("启动游戏：游戏文件还没改写——重开 app，启动时自动跑 setup（约半分钟，完成后自己退出），再打开进启动器");
+        return;
+    }
+    if ([LauncherVC diagHoldOn]) {
+        append_log("启动游戏：诊断保持开着（port17-diag.on）——点「下次正常」后重开 app");
+        return;
+    }
+    char v[64];
+    if (!port17_status_get(h, "jit_arena", v, sizeof v) || strcmp(v, "granted") != 0) {
+        append_log("启动游戏：本进程没有 JIT 竞技场，引擎起不来——LiveContainer：长按 app → Settings → Launch with JIT；"
+                   "SideStore：StikDebug + rw17-jit26.js 拉起（「JIT 脚本」）。普通启动只能停在启动器");
+        return;
+    }
+    append_log("启动游戏：本进程没在引擎等待态（引擎没随 app 起来）——重开 app；若仍如此，看「日志」里 main 的启动判定");
 }
 
 // 画面交接：on=YES 揭幕（覆盖层整体翻走、触点直达游戏），on=NO 切回启动器。
@@ -1148,6 +1375,8 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
 - (void)triangleTapped:(id)sender
 {
     (void)sender;
+    if ([self refuseWhileEngineWaits:@"三角形"])
+        return;
     if (!_triangleRan) {
         _triangleRan = YES;
         run_on_big_thread(triangle_main);
@@ -1162,20 +1391,33 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
     NSFileManager *fm = NSFileManager.defaultManager;
     if ([fm fileExistsAtPath:flag]) {
         [fm removeItemAtPath:flag error:nil];
-        boot_log(@"诊断保持已关——下次启动照常（有游戏即引擎）");
+        boot_log(@"诊断保持已关——下次启动进启动器，点「启动游戏」进引擎");
         [sender setTitle:@"下次诊断" forState:UIControlStateNormal];
     } else {
         [fm createFileAtPath:flag
                     contents:[@"on" dataUsingEncoding:NSUTF8StringEncoding]
                   attributes:nil];
-        boot_log(@"诊断保持已开——下次启动还进这个界面（引擎先让路；再点一次恢复）");
-        [sender setTitle:@"下次进引擎" forState:UIControlStateNormal];
+        boot_log(@"诊断保持已开——下次启动不拉引擎、不跑 setup，直接这个界面（再点一次恢复）");
+        [sender setTitle:@"下次正常" forState:UIControlStateNormal];
     }
+}
+
+// 引擎在等场景时这些动作都不能做：CoreCLR 已被引擎占着（探针）、宿主没接垫片（三角形/键盘/音频）、
+// 换游戏要在引擎没起来的进程里做（更新/导出）。出路是「下次诊断」。
+- (BOOL)refuseWhileEngineWaits:(NSString *)what
+{
+    if (!_engineWaiting)
+        return NO;
+    append_log([NSString stringWithFormat:
+        @"%@：引擎已就位在等「启动游戏」，这一步现在不做——要导入/导出/诊断，点「下次诊断」后重开 app", what]);
+    return YES;
 }
 
 - (void)importTapped:(id)sender
 {
     (void)sender;
+    if ([self refuseWhileEngineWaits:@"更新游戏"])
+        return;
     // 经典初始化器（iOS 8 起就有，SDK 各代可见；新的 forOpeningContentTypes 家族在
     // CI 的 SDK 下两代形态都报 no visible @interface）。Import 模式 = 系统把文件拷进
     // 我们的 tmp 再交 URL——天然的拷贝语义，安全域包装都省。
@@ -1219,7 +1461,7 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
         dispatch_async(dispatch_get_main_queue(), ^{
             boot_log(rc == 0
                 ? @"✅ 游戏就位——彻底关闭 app（上划划掉）再打开：第一次会自动跑 setup"
-                   @"（改写游戏文件）并自己退出，再打开即引擎"
+                   @"（改写游戏文件）并自己退出，再打开进启动器，点「启动游戏」进引擎"
                 : [NSString stringWithFormat:@"❌ 安装失败（返回 %d，原因在上面日志里）——换一份 zip 再试", rc]);
             [g_live refreshCards];
         });
@@ -1259,6 +1501,8 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
 
 - (void)exportTapped:(UIButton *)sender
 {
+    if ([self refuseWhileEngineWaits:@"导出"])
+        return;
     NSString *home = NSHomeDirectory();
     boot_log(@"导出：打包 Documents/AppData（存档+偏好）为 port17-saves-backup.zip …");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
@@ -1304,6 +1548,8 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
 
 - (void)probeTapped:(id)sender
 {
+    if ([self refuseWhileEngineWaits:@".NET 探针"])
+        return;
     (void)sender;
     if (_probeRan) {
         // CoreCLR 单实例：进程内二次 coreclr_initialize 会 0x80131022（M1 的已知债）。
@@ -1326,6 +1572,8 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
 
 - (void)keyboardTapped:(id)sender
 {
+    if ([self refuseWhileEngineWaits:@"键盘"])
+        return;
     (void)sender;
     // 直接走垫片的软键盘入口（引擎将来的同一条路）。
     glfwAndroidShowKeyboard(_keyboard.isFirstResponder ? 0 : 1);
@@ -1333,6 +1581,8 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
 
 - (void)audioTapped:(id)sender
 {
+    if ([self refuseWhileEngineWaits:@"音频"])
+        return;
     (void)sender;
     // waylithaudio 的 CoreAudio 自检（引擎的 wa_* API 面；结束后可再跑）。
     append_log("音频自检启动（waylithaudio / CoreAudio）");
@@ -1341,6 +1591,8 @@ NSString *port17_livecontainer_configure_jit(NSString *bundlePath, NSString *scr
 
 - (void)libsTapped:(id)sender
 {
+    if ([self refuseWhileEngineWaits:@"库"])
+        return;
     (void)sender;
     // 全部引擎 dylib 的装载自检（install_name/依赖链在设备上是否成立）。
     run_on_big_thread(libs_check);
