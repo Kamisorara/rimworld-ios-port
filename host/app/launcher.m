@@ -745,13 +745,13 @@ static NSString *port17_mods_config_path(void)
 {
     NSString *low = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/AppData/LocalLow"];
     NSFileManager *fm = NSFileManager.defaultManager;
-    for (NSString *company in [fm contentsOfDirectoryAtPath:low])
+    for (NSString *company in [fm contentsOfDirectoryAtPath:low error:nil])
     {
         NSString *companyDir = [low stringByAppendingPathComponent:company];
         NSString *direct = [companyDir stringByAppendingPathComponent:@"Config/ModsConfig.xml"];
         if ([fm fileExistsAtPath:direct])
             return direct;
-        for (NSString *product in [fm contentsOfDirectoryAtPath:companyDir])
+        for (NSString *product in [fm contentsOfDirectoryAtPath:companyDir error:nil])
         {
             NSString *nested = [[companyDir stringByAppendingPathComponent:product]
                 stringByAppendingPathComponent:@"Config/ModsConfig.xml"];
@@ -805,7 +805,7 @@ static NSString *port17_mods_summary(NSString *gameDir, NSString *configPath, in
         if (port17_mod_at(dir, &packageId, &name))
             installed[packageId.lowercaseString] = name;
         else
-            for (NSString *sub in [fm contentsOfDirectoryAtPath:dir])
+            for (NSString *sub in [fm contentsOfDirectoryAtPath:dir error:nil])
             {
                 NSString *path = [dir stringByAppendingPathComponent:sub];
                 if ([fm fileExistsAtPath:path isDirectory:NULL])
@@ -1409,7 +1409,7 @@ static NSString *port17_steam_account(void)
     if (!_engineWaiting)
         return NO;
     append_log([NSString stringWithFormat:
-        @"%@：引擎已就位在等「启动游戏」，这一步现在不做——要导入/导出/诊断，点「下次诊断」后重开 app", what]);
+        @"%@：引擎已就位在等「启动游戏」，这一步现在不做——要导入/导出/诊断，点「下次诊断」后重开 app", what].UTF8String);
     return YES;
 }
 
