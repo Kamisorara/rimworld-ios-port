@@ -131,7 +131,7 @@ JIT 路线要的 StikDebug 脚本随 IPA 一起打包（`build-ipa.sh` 6.08 → 
 
 **SideStore 手动路线**：开 Port17 后在启动器点「JIT 脚本」，分享面板里选 StikDebug 导入；或在 StikDebug 的导入入口从「文件 → 我的 iPad → Port17 → stikdebug」选 `rw17-jit26.js`。不需要电脑隔空投送。
 
-## 启动（启动器优先，0.4.74 起；0.4.73 首版在 JIT 会话里直接进游戏，没出启动器）
+## 启动（启动器优先，0.4.75 起；0.4.73 / 0.4.74 两个包在 JIT 会话里都直接进游戏，没出启动器）
 
 **Documents/game 里放了 RimWorld.dll 且已改写，app 打开先进启动器**（设计见
 [LAUNCHER-FIRST.md](LAUNCHER-FIRST.md)）：引擎照旧在主线程起来了（它的 UIApplicationMain 是进程里
@@ -140,7 +140,7 @@ JIT 路线要的 StikDebug 脚本随 IPA 一起打包（`build-ipa.sh` 6.08 → 
 引擎：引擎的 iOS 窗口后端（Waylith.Windowing 的 Backends.IOS，5041）要求主线程、自己建
 UIWindowScene/CAMetalLayer，走 VK_EXT_metal_surface + 我们的 libvulkan→MoltenVK。预期过程：
 黑屏较久（引擎装载 + Assets/Data 加载，stdout 顺序落 port17-ui.log），然后出画面。
-scene 能不能先到启动器，取决于宿主的「场景闸」有没有在引擎回答 UIKit 之前装上（日志见下）。
+scene 能不能先到启动器，取决于宿主的「场景闸」有没有在 UIKit 连场景之前装到引擎的 `WaylithSceneDelegate` 上（日志见下）。
 
 退路：文件 app 里在 Port17 的 Documents 下建空文件 `port17-engine-first.on`，下次启动不给场景闸上弦，
 UIKit 直接把 scene 连给引擎（0.4.72 及之前"打开即进引擎"的老路）。诊断保持（`port17-diag.on`）仍是"不拉引擎、
@@ -152,8 +152,8 @@ port17-ui.log 回放把过程摆上屏。删掉/改名 Documents/game 再开 app
 
 预期日志链（port17-ui.log）：`安装：port17-game.zip 找到…` → `安装：game 就位` →
 `[scene gate] 开闸` → `引擎模式：…场景先给启动器` → `==== 引擎启动` → `初始化 CoreCLR` →
-`CoreCLR 就绪` → `[scene gate] 已装上（距开闸 … ms）` → `启动器优先：引擎的场景配置已截下` →
-`启动器优先：引擎已就位在等场景` →（点「启动游戏」）`scene 转交引擎` → 引擎 stdout 滚动
+`CoreCLR 就绪` → `[scene gate] 已装上（距开闸 … ms）` → `启动器优先：引擎的场景到了…` →（点「启动游戏」）
+`scene 转交引擎` → 引擎 stdout 滚动
 （MoltenVK、swapchain）→ 画面。机器类型补写（`机器类型补写 N 个程序集`，首次会写
 RimWorld.dll 和 com.rlabrecque.steamworks.net.dll，幂等）与 `TPA 共 N（运行时 … + 游戏 …）`
 排在 `初始化 CoreCLR` 之前。

@@ -15,31 +15,36 @@ LiveContainer 下更麻烦），也不停 run loop 去跑第二次 `UIApplicatio
 `willConnect`（七跑铁证：不转交 = 引擎永远等 `StartApplication`，没有超时；5041 反编译复核：
 `RunCore` → `UIApplicationMain`，`HandleSceneConnected` 纯被动，没有任何等待超时）。
 
-**0.4.73 真机裁决纠正了原稿的一个前提。** 原稿以为 Info.plist 的 scene manifest 把场景交给宿主的
-`SceneDelegate`。实际 `UIApplicationSceneManifest` 是空字典，场景归属由 App Delegate 的
-`application:configurationForConnectingSceneSession:options:` 决定；引擎模式下 App Delegate 是
-`WaylithApplicationDelegate`，它返回 `delegateClass = WaylithSceneDelegate`——UIKit 直接把场景连给
-引擎，宿主的 `willConnect` 一次都没被调（真机日志：0.4.66 及之前有「scene 转交引擎」，0.4.68 起没有；
-中间只有游戏 DLL 从 5014 换成 5041，`main.m` / `Info.plist` 没动）。所以 0.4.73 在 JIT 会话里直接进
-游戏，等于 0.4.72。「七跑」和「manifest 指向宿主」是 5014 时代的前提，5041 上不成立。0.4.74 起：
+**0.4.73 / 0.4.74 两轮真机裁决纠正了原稿的前提，闸的位置定了两次。** 原稿以为 Info.plist 的 scene
+manifest 把场景交给宿主的 `SceneDelegate`——不对：`UIApplicationSceneManifest` 是空字典，引擎模式下 UIKit 把
+场景直接连给引擎自己的 `WaylithSceneDelegate`，宿主 `SceneDelegate` 的 `willConnect` 一次都没被调（0.4.73：
+JIT 会话直接进主菜单）。0.4.74 把引擎 App Delegate 的 `application:configurationForConnectingSceneSession:options:`
+换成宿主的，装上了却没被调（有「已装上」、没有「已截下」）：UIKit 只在**新建场景**时问 App Delegate（Apple 文档
+"shortly before creating a new scene"），已有会话恢复时直接用持久化的配置，delegate 类名是上次存的
+`WaylithSceneDelegate`。0.4.66 及之前之所以落到宿主的 `SceneDelegate` 上，也是因为那时的持久化会话存的是它，
+与 5014 / 5041 的代码无关。所以 0.4.75 起闸装在必经之路——`WaylithSceneDelegate` 的
+`scene:willConnectToSession:options:`：
 
 1. `main.m` 的启动判定照旧：竞技场先拿，游戏就绪且已改写就主线程 `run_engine`（引擎的
    `UIApplicationMain` 仍是进程里第一次也是唯一一次）；`run_engine` 之前给**场景闸**上弦
-   （`port17_scene_gate_arm`：后台线程盯 `WaylithApplicationDelegate` 类的注册）。
-2. 引擎的 `RunCore` 先注册 App Delegate 类再调 `UIApplicationMain`；类一出现，闸就把它的
-   `application:configurationForConnectingSceneSession:options:` 的 IMP 换成宿主的——先调引擎原方法拿
-   配置（TraceCallback 配对、配置名与角色照旧），只把 `delegateClass` 改成宿主 `SceneDelegate`。一次性：
-   UIKit 问过之后原 IMP 装回，之后的场景连接还给引擎。UIKit 首次初始化与 `didFinishLaunching` 都排在
-   场景连接之前，离类注册有几十到几百毫秒，轮询 250 µs；没截到（竞态）= 引擎直接拿场景，与 0.4.72 相同。
-3. 宿主 `SceneDelegate` 收到 scene 时 `WaylithSceneDelegate` 类已在（= 引擎在跑）：不转交，先在同一个
-   scene 上建启动器窗口（`LauncherVC`，`engineWaiting = YES`），挂前后台观察者、关熄屏。
-4. 玩家点「启动游戏」：`LauncherVC.startHandler` → `handOverToEngine`（只转一次）：启动器窗口隐藏、
-   持后台断言、起主 runloop 心跳、实例化 `WaylithSceneDelegate` 并补发 `willConnect`，引擎开始装载。
-   `UIScene.delegate` 是 weak，转交后的引擎 delegate 由宿主强持有（引擎直连时 UIKit 自己创建的
-   delegate 活多久它就活多久，断连 / 重连回调有人接）。
+   （`port17_scene_gate_arm`：后台线程盯 `WaylithSceneDelegate` 类的注册，100 µs 一轮）。
+2. 引擎的 `RunCore` 第一句就注册这个类，再调 `UIApplicationMain`；类一出现，闸就把它 `willConnect` 的 IMP
+   换成宿主的（objc4 的 `method_setImplementation` 会清方法缓存，UIKit 之前做没做过 `respondsToSelector` 不影响）。
+   UIKit 首次初始化与 `didFinishLaunching` 排在场景连接之前，0.4.74 真机量到类注册后约 45 ms 才连场景；
+   没截到（竞态）= 引擎直接拿场景，与 0.4.72 相同。一次性：原 IMP 当场装回，之后的重连直接给引擎。
+3. UIKit 连场景时调到的是宿主的 hook（`self` 是它自己创建的 `WaylithSceneDelegate` 实例）：在同一个 scene
+   上建启动器窗口（`LauncherVC`，`engineWaiting = YES`），挂前后台观察者、关熄屏，把
+   `(self, scene, session, options)` 存起来。
+4. 玩家点「启动游戏」：`LauncherVC.startHandler` → `port17_engine_gate_release`：启动器窗口隐藏、持后台断言、
+   起主 runloop 心跳，把 `willConnect` 原样补发给那个引擎 delegate 实例，引擎开始装载；场景的断连 / 重连 /
+   前后台回调从头到尾都是它的。`port17-engine-first.on` 在 = 不上弦（老路）。
 5. 引擎返回（失败 / 退出）→ `run_engine` 返回 → 宿主的 `UIApplicationMain` 落回启动器（这条
    "引擎 → 启动器"的双 `UIApplicationMain` 顺序 0.3.6 起真机验证过）。`port17_launcher_note_engine_done`
    让「启动游戏」只指引重开（CoreCLR 单实例）。
+
+宿主自己的 `SceneDelegate` 仍留着引擎分支：若某台设备的持久化会话存的还是它的名字（0.4.66 及之前的设备），
+UIKit 会把场景连给它——同样出启动器，点「启动游戏」走 `handOverToEngine`（`alloc/init` 一个引擎 delegate、
+`scene.delegate` 换过去、直接调引擎的原 IMP；宿主强持有它，`UIScene.delegate` 是 weak）。两条路都通。
 
 等待态下 `LauncherVC` 不接 GLFW 垫片、不挂垫片的前后台事件、不跑三角形 / 探针 / 音频 / 库自检，
 「更新游戏」「导出」也拒绝（引擎已在内存里，换游戏要在引擎没起来的进程做）：日志说明原因，
@@ -63,12 +68,13 @@ UIKit 照 5041 的原样把 scene 直接连给引擎（0.4.72 及之前 "打开�
 
 启动器这一轮对 `ModsConfig.xml` 与 `Mods/` 只读。
 
-## 真机裁决清单（0.4.74；0.4.73 的清单①不过——启动器压根没出现）
+## 真机裁决清单（0.4.75；0.4.73 / 0.4.74 的清单①都不过——启动器压根没出现）
 
 0. 场景闸（`port17-ui.log`）：`[scene gate] 开闸` → `CoreCLR 就绪` 之后 `[scene gate] 已装上（距开闸 … ms）`
-   → `启动器优先：引擎的场景配置已截下` → `启动器优先：引擎已就位在等场景`。有「开闸」没有「已装上」= 闸没等到
-   引擎的 App Delegate 类，或等得太晚（UIKit 已经问过），引擎直接拿场景，形态与 0.4.73 相同；有「已装上」
-   没有「已截下」= UIKit 没向 App Delegate 要配置，或配置里的类没被采纳。
+   → `启动器优先：引擎的场景到了（UIKit 直接连给 WaylithSceneDelegate）`。有「开闸」没有「已装上」= 闸没等到
+   引擎的 `WaylithSceneDelegate` 类；有「已装上」但没有「引擎的场景到了」= 装晚了，UIKit 在装上之前就连了场景
+   （看「已装上」这行排在 `MoltenVK loaded` 之前还是之后）——两种都直接进引擎，形态与 0.4.74 相同。
+   若场景连给了宿主自己的 `SceneDelegate`（旧设备的持久化会话），日志是 `启动器优先：引擎已就位在等场景`，同样算过。
 1. JIT 会话打开（LC Launch with JIT 或 StikDebug）：先出启动器，JIT 卡「竞技场 granted｜调试器已接管」
    第二行「引擎已就位，等「启动游戏」」；Mod 卡的启用数与游戏内 Mods 页一致；Steam 卡显示账号。
 2. 点「启动游戏」：启动器退场 → 日志 `scene 转交引擎` → 黑屏装载 → 主菜单。故意等一两分钟再点

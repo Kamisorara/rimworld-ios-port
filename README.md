@@ -45,7 +45,7 @@ Port17's own launcher screen is in Chinese (`启动游戏` = *Start the game*, `
 - **On-device set-up.** The first run patches the game's own assemblies in place with Mono.Cecil ([`setup/`](setup/)): machine type, OS detection and a short list of APIs that do not exist on iOS. No PC-side tool is needed.
 - **Managed layer.** [`hooks/`](hooks/) and [`mobile/`](mobile/) load with the game as a start-up hook: runtime shims for the engine, touch input, mod import and preparation, Harmony/MonoMod support, and small per-app fixes for iOS.
 - **Workshop.** [`workshop/`](workshop/) is a Steam Workshop downloader built on SteamKit2 that runs inside the game.
-- **Launcher first (0.4.74).** The app opens on its launcher. The engine is already running on the main thread but waits for its window scene while the launcher shows this launch's JIT arena, the enabled mods (`ModsConfig.xml`) and the remembered Steam sign-in; tap `启动游戏` to hand the scene over and load the game. Create an empty `port17-engine-first.on` in the app's Documents folder to go straight into the game again. Design notes: [`docs/LAUNCHER-FIRST.md`](docs/LAUNCHER-FIRST.md).
+- **Launcher first (0.4.75).** The app opens on its launcher. The engine is already running on the main thread but waits for its window scene while the launcher shows this launch's JIT arena, the enabled mods (`ModsConfig.xml`) and the remembered Steam sign-in; tap `启动游戏` to hand the scene over and load the game. Create an empty `port17-engine-first.on` in the app's Documents folder to go straight into the game again. Design notes: [`docs/LAUNCHER-FIRST.md`](docs/LAUNCHER-FIRST.md).
 - **Build.** The IPA is produced entirely on GitHub Actions (a macOS runner) by [`host/build-ipa.sh`](host/build-ipa.sh).
 
 ## Install
