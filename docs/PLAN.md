@@ -1,5 +1,14 @@
 # 移植计划与决策记录
 
+## 当前状态（2026-12-26，一百一十四轮 / 0.4.76）
+
+- **最新待测包：0.4.76**（m2 run [51832347868](https://github.com/Kamisorara/rimworld-ios-port/actions/runs/51832347868) 绿，push 自 3da4959），IPA 已落位 `test_work/releases/0.4.76/port17host-m2-ipa/port17host-m2.ipa`（SHA256 `150e2574…740a3`），**等真机裁决**——清单 [LAUNCHER-FIRST.md](LAUNCHER-FIRST.md) 0–⑦：启动器四页签、Mod 页开关 / 拖动 / 自动排序 / 废纸篓、创意工坊页扫码登录与搜索下载、下载后转交引擎、无 JIT 普通打开时的两页形态。日志放 `test_work/releases/0.4.76/日志/`。
+- **上一裁决**：0.4.75 场景闸真机**过**——JIT 会话里启动器出图，等 26 秒点「启动游戏」才转交，进图正常（一百一十三轮）；该轮清单 ③–⑦（等待态各按钮、无 JIT、退路、诊断保持）未测，随 0.4.76 一并验。
+- **一百一十四轮做了什么**：启动器从单页诊断件改成四页正式界面（启动 / Mod / 创意工坊 / 工具），去掉三角形 / 探针 / 键盘 / 音频 / 库按钮；Mod 管理是原生的（扫 `About.xml`、写 `ModsConfig.xml` 带 `.orig`/`.bak`、RimSort 式自动排序，不开 JIT 也能用）；Steam 登录与工坊搜索 / 下载经启动器桥（`hooks/LauncherBridge.cs` → glfw 垫片 → `PortWorkshop.Launcher`）借用引擎等待态里已起好的运行时，与游戏内窗口共用会话。细节与失败形态见 LAUNCHER-FIRST.md 与一百一十四轮条目。
+- **包已核对**：三件托管 DLL 与 `prebuilt/` 逐字节同、CI 零 error（新文件仅两条弃用警告）、桥导出五符号在 `libglfw.dylib`、LC 一键 JIT 三方一致、引用程序集自检过。原生 ObjC 没过真机编译器全量语义与真机运行——本地只有桩头检查。
+- **已知限制**：没进过游戏的设备 `ModsConfig.xml` 未生成，Mod 页只读；自动排序在原生重写了一遍，与游戏内结果不一致时以 `mobile/ModSort.cs` 为准改原生。
+- **待办**：README 顶部「当前版本」仍链 0.4.71 的 Release，发包时再升。
+
 ## 已定决策（2026-11-08）
 
 | 决策 | 内容 | 依据 |
