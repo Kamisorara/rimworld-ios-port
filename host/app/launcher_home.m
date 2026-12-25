@@ -16,6 +16,7 @@
 @property (strong, nonatomic) UISegmentedControl *tabs;
 @property (strong, nonatomic) UIView *badgeDot;
 @property (strong, nonatomic) UIImageView *badgeSymbol;
+@property (strong, nonatomic) UILabel *subtitleLabel;
 @end
 
 @implementation LauncherVC
@@ -78,11 +79,13 @@
     title.numberOfLines = 1;
     UILabel *subtitle = launcher_label(12, UIFontWeightRegular, UIColor.secondaryLabelColor);
     subtitle.numberOfLines = 1;
-    subtitle.text = [NSString stringWithFormat:@"v%@ · 启动器",
+    _subtitleLabel = subtitle;
+    subtitle.text = [NSString stringWithFormat:P17L(@"v%@ · 启动器", @"v%@ · Launcher"),
         [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"?"];
     UIStackView *textColumn = launcher_stack(@[title, subtitle], UILayoutConstraintAxisVertical, 0);
     [self.view addSubview:textColumn];
-    _tabs = [[UISegmentedControl alloc] initWithItems:@[@"启动", @"Mod", @"创意工坊", @"工具"]];
+    _tabs = [[UISegmentedControl alloc] initWithItems:@[P17L(@"启动", @"Start"), P17L(@"Mod", @"Mods"),
+                                                       P17L(@"创意工坊", @"Workshop"), P17L(@"工具", @"Tools")]];
     _tabs.selectedSegmentIndex = 0;
     [_tabs addTarget:self action:@selector(tabChanged) forControlEvents:UIControlEventValueChanged];
     _tabs.translatesAutoresizingMaskIntoConstraints = NO;
@@ -127,6 +130,46 @@
     ]];
     [self refreshBadge];
     [self showPage:0];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(languageChanged)
+                                               name:@"Port17LauncherLanguageChanged" object:nil];
+}
+
+- (void)dealloc
+{
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)updateLanguageControls
+{
+    [_tabs setTitle:P17L(@"启动", @"Start") forSegmentAtIndex:0];
+    [_tabs setTitle:P17L(@"Mod", @"Mods") forSegmentAtIndex:1];
+    [_tabs setTitle:P17L(@"创意工坊", @"Workshop") forSegmentAtIndex:2];
+    [_tabs setTitle:P17L(@"工具", @"Tools") forSegmentAtIndex:3];
+    _subtitleLabel.text = [NSString stringWithFormat:P17L(@"v%@ · 启动器", @"v%@ · Launcher"),
+        [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"?"];
+}
+
+- (void)languageChanged
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self rebuildPagesForLanguage];
+    });
+}
+
+- (void)rebuildPagesForLanguage
+{
+    NSUInteger wanted = _tabs.selectedSegmentIndex;
+    [self updateLanguageControls];
+    if (_current != nil) {
+        [_current beginAppearanceTransition:NO animated:NO];
+        [_current willMoveToParentViewController:nil];
+        [_current.view removeFromSuperview];
+        [_current removeFromParentViewController];
+        [_current endAppearanceTransition];
+        _current = nil;
+    }
+    _pages = nil; // 下一次访问按当前语言重建四页
+    [self showPage:wanted];
 }
 
 - (void)viewDidAppear:(BOOL)animated
@@ -194,12 +237,16 @@
     (void)sender;
     if (launcher_engine_done()) {
         append_log("启动游戏：引擎已经跑完——本进程的运行时用掉了，上划彻底关闭 app 再打开");
-        launcher_alert(self, @"引擎已经跑过", @"本进程的运行时已经用掉。上划彻底关闭 app 再打开，进启动器点「启动游戏」。");
+        launcher_alert(self, P17L(@"引擎已经跑过", @"The engine already ran"),
+            P17L(@"本进程的运行时已经用掉。上划彻底关闭 app 再打开，进启动器点「启动游戏」。",
+                 @"This process's runtime has already been used. Fully close the app, reopen it, then tap Start game in the launcher."));
         return;
     }
     if (launcher_clr_spent_by_setup()) {
         append_log("启动游戏：本进程的运行时已被 setup 用掉——上划彻底关闭 app 再打开");
-        launcher_alert(self, @"刚跑完游戏文件改写", @"上划彻底关闭 app 再打开，进启动器点「启动游戏」。");
+        launcher_alert(self, P17L(@"刚跑完游戏文件改写", @"Game files were just rewritten"),
+            P17L(@"上划彻底关闭 app 再打开，进启动器点「启动游戏」。",
+                 @"Fully close the app, reopen it, then tap Start game in the launcher."));
         return;
     }
     if (self.engineWaiting && self.startHandler) {
@@ -214,7 +261,9 @@
                 return;
             if (!ok) {
                 append_log("启动游戏：工坊还有下载在写 Mods/——等它完成再启动");
-                launcher_alert(me, @"下载进行中", @"创意工坊还有 mod 在下载或安装，等它完成再点「启动游戏」。");
+                launcher_alert(me, P17L(@"下载进行中", @"Download in progress"),
+                    P17L(@"创意工坊还有 mod 在下载或安装，等它完成再点「启动游戏」。",
+                         @"A Workshop mod is still downloading or installing. Wait for it to finish before tapping Start game."));
                 return;
             }
             void (^handOver)(void) = me.startHandler;
@@ -227,30 +276,40 @@
     const char *h = port17_home().UTF8String;
     char gameDir[1024];
     if (port17_find_game(h, gameDir, sizeof gameDir) != 0) {
-        append_log("启动游戏：游戏不在——「工具」里「更新游戏」导入 zip，或 文件 → 我的 iPad → Port17 → Documents/game 放游戏文件夹");
-        launcher_alert(self, @"游戏不在", @"到「工具」页点「更新游戏」导入游戏包 zip，或者把游戏文件夹放进 Port17 的 Documents/game。");
+        append_log("启动游戏：游戏不在——「工具」里「导入游戏资源」导入 zip，或 文件 → 我的 iPad → Port17 → Documents/game 放游戏文件夹");
+        launcher_alert(self, P17L(@"游戏不在", @"Game not found"),
+            P17L(@"到「工具」页点「导入游戏资源」导入游戏包 zip，或者把游戏文件夹放进 Port17 的 Documents/game。",
+                 @"Use Import game resources on the Tools page to import a game zip, or put the game folder in Port17's Documents/game."));
         return;
     }
     if (![NSFileManager.defaultManager fileExistsAtPath:
             [NSString stringWithFormat:@"%s/port17-setup.v13.stamp", gameDir]]) {
         append_log("启动游戏：游戏文件还没改写——重开 app，启动时自动跑 setup（约半分钟），再打开进启动器");
-        launcher_alert(self, @"游戏文件还没改写", @"彻底关闭 app 再打开：启动时会自动改写游戏文件（约半分钟），完成后再打开就能启动。");
+        launcher_alert(self, P17L(@"游戏文件还没改写", @"Game files are not rewritten yet"),
+            P17L(@"彻底关闭 app 再打开：启动时会自动改写游戏文件（约半分钟），完成后再打开就能启动。",
+                 @"Fully close and reopen the app. Startup automatically rewrites the game files (about 30 seconds); reopen once more before starting."));
         return;
     }
     if ([NSFileManager.defaultManager fileExistsAtPath:port17_diag_hold_path()]) {
         append_log("启动游戏：诊断保持开着（port17-diag.on）——「工具」页把「下次启动进诊断」关掉后重开 app");
-        launcher_alert(self, @"诊断模式开着", @"到「工具」页关掉「下次启动进诊断」，再重开 app。");
+        launcher_alert(self, P17L(@"诊断模式开着", @"Diagnostics mode is on"),
+            P17L(@"到「工具」页关掉「下次启动进诊断」，再重开 app。",
+                 @"Turn off Start diagnostics next launch on the Tools page, then reopen the app."));
         return;
     }
     char v[64];
     if (!port17_status_get(h, "jit_arena", v, sizeof v) || strcmp(v, "granted") != 0) {
         append_log("启动游戏：本进程没有 JIT 竞技场，引擎起不来——LiveContainer：长按 app → Settings → Launch with JIT；"
                    "SideStore：StikDebug + rw17-jit26.js 拉起。普通启动只能停在启动器");
-        launcher_alert(self, @"没有 JIT", @"普通打开没有 JIT 竞技场，引擎起不来。请从 LiveContainer 的「Launch with JIT」或 StikDebug 拉起 Port17。");
+        launcher_alert(self, P17L(@"没有 JIT", @"No JIT"),
+            P17L(@"普通打开没有 JIT 竞技场，引擎起不来。请从 LiveContainer 的「Launch with JIT」或 StikDebug 拉起 Port17。",
+                 @"A normal launch has no JIT arena, so the engine cannot start. Launch Port17 from LiveContainer's Launch with JIT or through StikDebug."));
         return;
     }
     append_log("启动游戏：本进程没在引擎等待态（引擎没随 app 起来）——重开 app；若仍如此，看「日志」里 main 的启动判定");
-    launcher_alert(self, @"引擎没起来", @"重开 app 再试；如果还是这样，把「工具」页的日志发给开发者。");
+    launcher_alert(self, P17L(@"引擎没起来", @"The engine did not start"),
+        P17L(@"重开 app 再试；如果还是这样，把「工具」页的日志发给开发者。",
+             @"Try reopening the app. If this repeats, send the logs from the Tools page to the developer."));
 }
 
 @end
@@ -287,8 +346,9 @@ UIViewController *launcher_make_home_page(LauncherVC *root)
     self.view.backgroundColor = UIColor.clearColor;
 
     // ---- 状态卡片（六张：值由 refreshCards 填）----
-    NSArray *cardNames = @[@"JIT（本次启动）", @"游戏文件", @"Mod（已启用）",
-                           @"Steam", @"上次引擎会话", @"LC 一键 JIT"];
+    NSArray *cardNames = @[P17L(@"JIT（本次启动）", @"JIT (this launch)"), P17L(@"游戏文件", @"Game files"),
+                           P17L(@"Mod（已启用）", @"Mods (enabled)"), P17L(@"Steam", @"Steam"),
+                           P17L(@"上次引擎会话", @"Last engine session"), P17L(@"LC 一键 JIT", @"LC one-tap JIT")];
     NSMutableArray *cards = [NSMutableArray array];
     NSMutableArray *values = [NSMutableArray array];
     NSMutableArray *dots = [NSMutableArray array];
@@ -328,28 +388,34 @@ UIViewController *launcher_make_home_page(LauncherVC *root)
 
     // ---- 操作：主=启动游戏，次级一行胶囊（四个页面入口）----
     __weak LauncherHomePageVC *ws = self;
-    UIButton *engineBtn = launcher_button(@"启动游戏", YES, ^(UIButton *b) { [ws.root startGame:b]; });
+    UIButton *engineBtn = launcher_button(P17L(@"启动游戏", @"Start game"), YES, ^(UIButton *b) { [ws.root startGame:b]; });
     [engineBtn.heightAnchor constraintEqualToConstant:52].active = YES;
-    UIButton *modsBtn = launcher_button(@"Mod 管理", NO, ^(UIButton *b) { [ws.root showPage:1]; });
-    UIButton *steamBtn = launcher_button(@"创意工坊", NO, ^(UIButton *b) { [ws.root showPage:2]; });
-    UIButton *importBtn = launcher_button(@"更新游戏", NO, ^(UIButton *b) {
+    UIButton *modsBtn = launcher_button(P17L(@"Mod 管理", @"Mods"), NO, ^(UIButton *b) { [ws.root showPage:1]; });
+    UIButton *steamBtn = launcher_button(P17L(@"创意工坊", @"Workshop"), NO, ^(UIButton *b) { [ws.root showPage:2]; });
+    UIButton *importBtn = launcher_button(P17L(@"导入游戏资源", @"Import game resources"), NO, ^(UIButton *b) {
         [ws.root showPage:3];
         if (launcher_open_import_request)
             launcher_open_import_request();
     });
-    UIButton *toolsBtn = launcher_button(@"工具", NO, ^(UIButton *b) { [ws.root showPage:3]; });
+    UIButton *toolsBtn = launcher_button(P17L(@"工具", @"Tools"), NO, ^(UIButton *b) { [ws.root showPage:3]; });
     UIStackView *row = launcher_stack(@[modsBtn, steamBtn, importBtn, toolsBtn], UILayoutConstraintAxisHorizontal, 8);
     row.alignment = UIStackViewAlignmentCenter;
     row.distribution = UIStackViewDistributionFillEqually;
 
     UILabel *foot = launcher_label(12, UIFontWeightRegular, UIColor.tertiaryLabelColor);
     foot.text = self.root.engineWaiting
-        ? @"打开 app 先到这里：看 JIT / Mod / Steam 的实况，点「启动游戏」才进引擎（引擎在后台等场景，还没装载）。\n"
-          @"Mod 的开关、排序在「Mod」页；Steam 登录、工坊搜索与下载在「创意工坊」页；更新游戏、导出与日志在「工具」页。\n"
-          @"JIT：LiveContainer 里长按 app → Settings → Launch with JIT；SideStore：StikDebug + 随包的 rw17-jit26.js。"
-        : @"游戏不在 / 未改写 / 诊断模式 / 无 JIT 时停在这里：「工具」页导入游戏包，重开后自动改写。\n"
-          "普通打开没有 JIT 竞技场，引擎起不来——从 LiveContainer 的 Launch with JIT 或 StikDebug 拉起。\n"
-          "卡片是本次实况与上次会话；全文日志在「工具」页。";
+        ? P17L(@"打开 app 先到这里：看 JIT / Mod / Steam 的实况，点「启动游戏」才进引擎（引擎在后台等场景，还没装载）。\n"
+               @"Mod 的开关、排序在「Mod」页；Steam 登录、工坊搜索与下载在「创意工坊」页；导入游戏资源、导出与日志在「工具」页。\n"
+               @"JIT：LiveContainer 里长按 app → Settings → Launch with JIT；SideStore：StikDebug + 随包的 rw17-jit26.js。",
+               @"Open the app to this screen first. Check live JIT / mods / Steam status, then tap Start game to enter the engine, which waits in the background and has not loaded yet.\n"
+               @"Mod switches and ordering are on the Mods tab; Steam sign-in, Workshop search and downloads are on the Workshop tab; import game resources, export and logs are on the Tools tab.\n"
+               @"JIT: in LiveContainer, long-press the app and choose Settings → Launch with JIT; for SideStore, use StikDebug with the bundled rw17-jit26.js.")
+        : P17L(@"游戏不在 / 未改写 / 诊断模式 / 无 JIT 时停在这里：「工具」页导入游戏包，重开后自动改写。\n"
+               "普通打开没有 JIT 竞技场，引擎起不来——从 LiveContainer 的 Launch with JIT 或 StikDebug 拉起。\n"
+               "卡片是本次实况与上次会话；全文日志在「工具」页。",
+               @"A missing game, unrewritten files, diagnostics mode or no JIT stays here. Import a game package from the Tools tab; reopening rewrites it automatically.\n"
+               "A normal launch has no JIT arena, so the engine cannot start. Launch from LiveContainer's Launch with JIT or StikDebug.\n"
+               "The cards show this launch and the last session; full logs are on the Tools tab.");
     foot.textAlignment = NSTextAlignmentCenter;
 
     UIStackView *col = launcher_stack(@[], UILayoutConstraintAxisVertical, 10);
@@ -394,22 +460,22 @@ UIViewController *launcher_make_home_page(LauncherVC *root)
     // 1 JIT（本次启动）：竞技场（main() 开头拿，引擎启动前唯一的 JIT 前提）+ 调试器接管（实时）
     NSString *arena = port17_status_get(h, "jit_arena", v, sizeof v) ? @(v) : nil;
     int csdbg = port17_jit26_cs_debugged();
-    NSString *jitText = [NSString stringWithFormat:@"竞技场 %@｜调试器%@",
-                         arena ?: @"无记录",
-                         csdbg == 1 ? @"已接管" : csdbg == 0 ? @"未接管" : @"检测失败"];
+    NSString *jitText = [NSString stringWithFormat:P17L(@"竞技场 %@｜调试器%@", @"Arena %@ | debugger %@"),
+                         arena ?: P17L(@"无记录", @"no record"),
+                         csdbg == 1 ? P17L(@"已接管", @"attached") : csdbg == 0 ? P17L(@"未接管", @"not attached") : P17L(@"检测失败", @"detection failed")];
     if (self.root.engineWaiting)
-        jitText = [jitText stringByAppendingString:@"\n引擎已就位，等「启动游戏」"];
+        jitText = [jitText stringByAppendingString:P17L(@"\n引擎已就位，等「启动游戏」", @"\nEngine is ready, waiting for Start game")];
     [self setDot:self.cardDots[0] value:self.cardValues[0]
            color:[arena hasPrefix:@"granted"] ? UIColor.systemGreenColor : port17_accent()
             text:jitText];
 
     // 2 游戏文件：本次实况（在不在、改写戳）+ 上次 setup 结果
     NSString *setupLast = port17_status_get(h, "setup_last", v, sizeof v) ? @(v) : nil;
-    NSString *setupText = !game ? @"不在（「工具」→「更新游戏」）"
-        : stamped ? @"就位·已改写（v13 戳在）"
-        : @"就位·未改写（重开 app 自动跑 setup）";
+    NSString *setupText = !game ? P17L(@"不在（「工具」→「导入游戏资源」）", @"Missing (Tools → Import game resources)")
+        : stamped ? P17L(@"就位·已改写（v13 戳在）", @"Ready · rewritten (v13 stamp present)")
+        : P17L(@"就位·未改写（重开 app 自动跑 setup）", @"Ready · not rewritten (reopen to run setup)");
     if (setupLast)
-        setupText = [NSString stringWithFormat:@"%@\n上次：%@", setupText, setupLast];
+        setupText = [NSString stringWithFormat:@"%@\n%@ %@", setupText, P17L(@"上次：", @"Last:"), setupLast];
     [self setDot:self.cardDots[1] value:self.cardValues[1]
            color:stamped ? UIColor.systemGreenColor : game ? port17_accent() : nil
             text:setupText];
@@ -418,7 +484,7 @@ UIViewController *launcher_make_home_page(LauncherVC *root)
     int active = -1, inactive = 0, missing = 0;
     NSString *modsText = launcher_mods_summary(&active, &inactive, &missing);
     if (port17_status_get(h, "mods_last", v, sizeof v))
-        modsText = [modsText stringByAppendingFormat:@"\n上次加载：%@", @(v)];
+        modsText = [modsText stringByAppendingFormat:P17L(@"\n上次加载：%@", @"\nLoaded last: %@"), @(v)];
     UIColor *modsColor = !game ? nil : missing ? port17_accent() : active > 0 ? UIColor.systemGreenColor : nil;
     [self setDot:self.cardDots[2] value:self.cardValues[2] color:modsColor text:modsText];
 
@@ -426,15 +492,15 @@ UIViewController *launcher_make_home_page(LauncherVC *root)
     NSString *account = launcher_steam_account();
     [self setDot:self.cardDots[3] value:self.cardValues[3]
            color:account ? UIColor.systemGreenColor : nil
-            text:account ? [NSString stringWithFormat:@"已记住登录：%@", account]
-                         : @"未登录（「创意工坊」页扫码登录）"];
+            text:account ? [NSString stringWithFormat:P17L(@"已记住登录：%@", @"Sign-in remembered: %@"), account]
+                         : P17L(@"未登录（「创意工坊」页扫码登录）", @"Signed out (scan on the Workshop tab)")];
 
     // 5 上次引擎会话：session_last（退而 coreclr_last）+ 上次 JIT 生效模式
     NSString *session = port17_status_get(h, "session_last", v, sizeof v) ? @(v) : nil;
     if (!session && port17_status_get(h, "coreclr_last", v, sizeof v))
         session = [NSString stringWithFormat:@"CoreCLR %@", @(v)];
     NSString *jitLast = port17_status_get(h, "jit_effective", v, sizeof v) ? @(v) : nil;
-    NSString *sessionText = session ?: @"无记录";
+    NSString *sessionText = session ?: P17L(@"无记录", @"no record");
     if (jitLast)
         sessionText = [NSString stringWithFormat:@"%@\n%@", sessionText, jitLast];
     UIColor *sessionColor = nil;
@@ -450,25 +516,25 @@ UIViewController *launcher_make_home_page(LauncherVC *root)
 
     // 6 LiveContainer 一键 JIT：本次启动的配置结果（lc_jit）
     NSString *lc = port17_status_get(h, "lc_jit", v, sizeof v) ? @(v) : nil;
-    NSString *lcText = @"无记录";
+    NSString *lcText = P17L(@"无记录", @"no record");
     UIColor *lcColor = nil;
     if ([lc isEqualToString:@"configured"]) {
-        lcText = @"已配置，请关闭后从 LC 重新打开";
+        lcText = P17L(@"已配置，请关闭后从 LC 重新打开", @"Configured; close and reopen from LiveContainer");
         lcColor = UIColor.systemGreenColor;
     } else if ([lc isEqualToString:@"already"]) {
-        lcText = @"已配置（脚本最新）";
+        lcText = P17L(@"已配置（脚本最新）", @"Configured (script is current)");
         lcColor = UIColor.systemGreenColor;
     } else if ([lc isEqualToString:@"not_lc"]) {
-        lcText = @"非 LiveContainer 环境";
+        lcText = P17L(@"非 LiveContainer 环境", @"Not a LiveContainer environment");
     } else if ([lc hasPrefix:@"failed"]) {
-        NSString *reason = lc.length > 7 ? [lc substringFromIndex:7] : @"未知";
+        NSString *reason = lc.length > 7 ? [lc substringFromIndex:7] : P17L(@"未知", @"unknown");
         if ([reason isEqualToString:@"write"])
-            reason = @"写不了 LCAppInfo.plist";
+            reason = P17L(@"写不了 LCAppInfo.plist", @"could not write LCAppInfo.plist");
         else if ([reason isEqualToString:@"no_plist"])
-            reason = @"找不到 LCAppInfo.plist";
+            reason = P17L(@"找不到 LCAppInfo.plist", @"could not find LCAppInfo.plist");
         else if ([reason isEqualToString:@"no_script"])
-            reason = @"读不到随包脚本";
-        lcText = [NSString stringWithFormat:@"配置失败：%@", reason];
+            reason = P17L(@"读不到随包脚本", @"could not read the bundled script");
+        lcText = [NSString stringWithFormat:P17L(@"配置失败：%@", @"Configuration failed: %@"), reason];
         lcColor = UIColor.systemRedColor;
     }
     [self setDot:self.cardDots[5] value:self.cardValues[5] color:lcColor text:lcText];

@@ -230,9 +230,12 @@ static NSString *P17OfficialName(NSString *plain)
     static NSDictionary<NSString *, NSString *> *names;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        names = @{@"ludeon.rimworld": @"RimWorld 核心", @"ludeon.rimworld.royalty": @"皇权（Royalty）",
-                  @"ludeon.rimworld.ideology": @"文化（Ideology）", @"ludeon.rimworld.biotech": @"生物科技（Biotech）",
-                  @"ludeon.rimworld.anomaly": @"异象（Anomaly）", @"ludeon.rimworld.odyssey": @"奥德赛（Odyssey）"};
+        names = @{@"ludeon.rimworld": P17L(@"RimWorld 核心", @"RimWorld Core"),
+                  @"ludeon.rimworld.royalty": P17L(@"皇权（Royalty）", @"Royalty"),
+                  @"ludeon.rimworld.ideology": P17L(@"文化（Ideology）", @"Ideology"),
+                  @"ludeon.rimworld.biotech": P17L(@"生物科技（Biotech）", @"Biotech"),
+                  @"ludeon.rimworld.anomaly": P17L(@"异象（Anomaly）", @"Anomaly"),
+                  @"ludeon.rimworld.odyssey": P17L(@"奥德赛（Odyssey）", @"Odyssey")};
     });
     return names[plain] ?: plain;
 }
@@ -440,7 +443,7 @@ static NSDictionary<NSString *, P17Rule *> *P17RulesLoad(NSString *configDir, NS
     }
     if (dateOut) {
         if (chosen == nil || best <= 0)
-            *dateOut = @"无";
+            *dateOut = P17L(@"无", @"none");
         else
             *dateOut = [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)best]
                                                       dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterNoStyle];
@@ -479,15 +482,27 @@ static NSDictionary<NSString *, P17Rule *> *P17RulesLoad(NSString *configDir, NS
 
 // ---- 自动排序（与 mobile/ModSort.cs 的 Sort 同源）----
 
-static NSString *const P17SourceDependency = @"依赖";
-static NSString *const P17SourceCommunity = @"社区规则库";
-static NSString *const P17SourceBuiltIn = @"内置";
+typedef NSInteger P17SortSource;
+static const P17SortSource P17SortSourceMod = 0;
+static const P17SortSource P17SortSourceDependency = 1;
+static const P17SortSource P17SortSourceCommunity = 2;
+static const P17SortSource P17SortSourceBuiltIn = 3;
+
+static NSString *P17SortSourceLabel(P17SortSource source)
+{
+    switch (source) {
+        case P17SortSourceDependency: return P17L(@"依赖", @"Dependency");
+        case P17SortSourceCommunity: return P17L(@"社区规则库", @"Community rules");
+        case P17SortSourceBuiltIn: return P17L(@"内置", @"Built in");
+        default: return P17L(@"mod 自带", @"Mod's About.xml");
+    }
+}
 
 @class P17SortEntry;
 
 @interface P17SortEdge : NSObject
 @property (strong, nonatomic) P17SortEntry *other;
-@property (copy, nonatomic) NSString *source;    // nil = mod 自带的 About.xml
+@property (nonatomic) P17SortSource source;      // 默认 = mod 自带的 About.xml
 @end
 @implementation P17SortEdge
 @end
@@ -513,7 +528,7 @@ static NSString *const P17SourceBuiltIn = @"内置";
 }
 @end
 
-static void P17Link(P17SortEntry *first, P17SortEntry *second, NSString *source, NSInteger *counts)
+static void P17Link(P17SortEntry *first, P17SortEntry *second, P17SortSource source, NSInteger *counts)
 {
     if (!first || !second || first == second)
         return;
@@ -528,9 +543,9 @@ static void P17Link(P17SortEntry *first, P17SortEntry *second, NSString *source,
     b.other = second;
     b.source = source;
     [first.before addObject:b];
-    if (source == nil) counts[0]++;
-    else if (source == P17SourceDependency) counts[1]++;
-    else if (source == P17SourceCommunity) counts[2]++;
+    if (source == P17SortSourceMod) counts[0]++;
+    else if (source == P17SortSourceDependency) counts[1]++;
+    else if (source == P17SortSourceCommunity) counts[2]++;
     else counts[3]++;
 }
 
@@ -672,7 +687,7 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
                 if (!own && inner == 0)
                     continue; // 杂物目录：游戏不看，也不提
                 if (!own) {
-                    [nested addObject:[NSString stringWithFormat:@"%@（套了 %lu 个 mod）", sub, (unsigned long)inner]];
+                    [nested addObject:[NSString stringWithFormat:P17L(@"%@（套了 %lu 个 mod）", @"%@ (wraps %lu mods)"), sub, (unsigned long)inner]];
                     continue;
                 }
                 [broken addObject:m];
@@ -754,7 +769,7 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
 - (NSString *)save
 {
     if (!self.configDir)
-        return @"Config 目录不在（先进一次游戏）";
+        return P17L(@"Config 目录不在（先进一次游戏）", @"The Config folder is missing (launch the game once first)");
     NSFileManager *fm = NSFileManager.defaultManager;
     // 留底：第一次改之前存一份原件，以后每次存上一版
     if (self.configLoaded && self.configPath) {
@@ -791,7 +806,7 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
         [fm createDirectoryAtPath:self.configDir withIntermediateDirectories:YES attributes:nil error:nil];
     NSError *error = nil;
     if (![xml writeToFile:self.configPath atomically:YES encoding:NSUTF8StringEncoding error:&error])
-        return error.localizedDescription ?: @"写不进 ModsConfig.xml";
+        return error.localizedDescription ?: P17L(@"写不进 ModsConfig.xml", @"Could not write ModsConfig.xml");
     _active = active;
     _knownExpansions = known;
     self.configLoaded = YES;
@@ -859,7 +874,7 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
     });
     NSArray<P17Mod *> *mods = self.activeMods;
     if (mods.count == 0)
-        return @"没有启用的 mod。";
+        return P17L(@"没有启用的 mod。", @"No mods are enabled.");
     NSString *rulesDate = nil;
     NSDictionary<NSString *, P17Rule *> *rules = P17RulesLoad(self.configDir, &rulesDate);
 
@@ -892,14 +907,14 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
                 if (edge.other == dep)
                     contradicts = YES;
             if (dep && !contradicts)
-                P17Link(dep, e, P17SourceDependency, counts);
+                P17Link(dep, e, P17SortSourceDependency, counts);
         }
         P17Rule *r = rules[e.plain];
         if (r) {
             for (NSString *id in r.after)
-                P17Link(find(id), e, P17SourceCommunity, counts);
+                P17Link(find(id), e, P17SortSourceCommunity, counts);
             for (NSString *id in r.before)
-                P17Link(e, find(id), P17SourceCommunity, counts);
+                P17Link(e, find(id), P17SortSourceCommunity, counts);
             for (NSString *id in r.incompatible) {
                 P17SortEntry *other = find(id);
                 if (other)
@@ -909,12 +924,12 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
     }
     P17SortEntry *core = find(@"ludeon.rimworld");
     for (NSString *id in first)
-        P17Link(find(id), core, P17SourceBuiltIn, counts);
+        P17Link(find(id), core, P17SortSourceBuiltIn, counts);
     P17SortEntry *previous = core;
     for (NSUInteger i = 1; i < official.count; i++) {
         P17SortEntry *expansion = find(official[i]);
         if (expansion) {
-            P17Link(previous, expansion, P17SourceBuiltIn, counts);
+            P17Link(previous, expansion, P17SortSourceBuiltIn, counts);
             previous = expansion;
         }
     }
@@ -976,8 +991,9 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
             pick = remaining.firstObject;
             for (P17SortEdge *a in pick.after)
                 if (!a.other.done)
-                    [conflicts addObject:[NSString stringWithFormat:@"- %@ 要在 %@ 之后%@",
-                                          pick.mod.displayName, a.other.mod.displayName, a.source ? [NSString stringWithFormat:@"（%@）", a.source] : @""]];
+                    [conflicts addObject:[NSString stringWithFormat:P17L(@"- %@ 要在 %@ 之后%@", @"- %@ must come after %@%@"),
+                                          pick.mod.displayName, a.other.mod.displayName,
+                                          a.source != P17SortSourceMod ? [NSString stringWithFormat:P17L(@"（%@）", @" (%@)"), P17SortSourceLabel(a.source)] : @""]];
         }
         [remaining removeObject:pick];
         pick.done = YES;
@@ -1021,25 +1037,30 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
                               (unsigned long)(e.index + 1), (long)e.position + 1]];
     }
     NSMutableString *report = [NSMutableString stringWithFormat:
-        @"共 %lu 个，调整了 %lu 个的位置。规则：mod 自带 %ld 条、依赖 %ld 条、社区规则库 %ld 条（库日期 %@）、内置 %ld 条。",
-        (unsigned long)entries.count, (unsigned long)moved.count, (long)counts[0], (long)counts[1], (long)counts[2], rulesDate ?: @"无", (long)counts[3]];
+        P17L(@"共 %lu 个，调整了 %lu 个的位置。规则：mod 自带 %ld 条、依赖 %ld 条、社区规则库 %ld 条（库日期 %@）、内置 %ld 条。",
+             @"%lu total; moved %lu positions. Rules: %ld from mods, %ld dependencies, %ld community database entries (database date %@), %ld built in."),
+        (unsigned long)entries.count, (unsigned long)moved.count, (long)counts[0], (long)counts[1], (long)counts[2],
+        rulesDate ?: P17L(@"无", @"none"), (long)counts[3]];
     if (moved.count == 0)
-        [report appendString:@"\n\n现在的顺序已经符合全部规则。"];
+        [report appendString:P17L(@"\n\n现在的顺序已经符合全部规则。", @"\n\nThe current order already satisfies every rule.")];
     else
-        [report appendFormat:@"\n\n调整：\n%@", [moved componentsJoinedByString:@"\n"]];
+        [report appendFormat:P17L(@"\n\n调整：\n%@", @"\n\nMoves:\n%@"), [moved componentsJoinedByString:@"\n"]];
     if (conflicts.count) {
         NSMutableArray<NSString *> *lines = [NSMutableArray array];
         for (NSString *c in conflicts)                  // 去重但保持先后
             if (![lines containsObject:c])
                 [lines addObject:c];
-        [report appendFormat:@"\n\n互相矛盾、没有满足的规则（这些 mod 保持原来的先后）：\n%@", [lines componentsJoinedByString:@"\n"]];
+        [report appendFormat:P17L(@"\n\n互相矛盾、没有满足的规则（这些 mod 保持原来的先后）：\n%@",
+                                  @"\n\nConflicting rules that were not satisfied (these mods keep their original order):\n%@"),
+         [lines componentsJoinedByString:@"\n"]];
     }
     if (incompatible.count) {
         NSMutableArray<NSString *> *lines = [NSMutableArray array];
         for (NSString *c in incompatible)
             if (![lines containsObject:c])
                 [lines addObject:[NSString stringWithFormat:@"- %@", c]];
-        [report appendFormat:@"\n\n社区规则库标注为不兼容：\n%@", [lines componentsJoinedByString:@"\n"]];
+        [report appendFormat:P17L(@"\n\n社区规则库标注为不兼容：\n%@", @"\n\nMarked incompatible by the community rules database:\n%@"),
+         [lines componentsJoinedByString:@"\n"]];
     }
     [self reorderActive:order];
     return report;
@@ -1087,12 +1108,14 @@ NSString *launcher_mods_summary(int *activeOut, int *inactiveOut, int *missingOu
     if (missingOut)
         *missingOut = store.gameDir ? missing : -1;
     if (!store.gameDir)
-        return @"游戏不在";
+        return P17L(@"游戏不在", @"Game not found");
     if (!store.configLoaded)
-        return @"Config/ModsConfig.xml 不在（首次进游戏后生成）";
-    NSString *text = [NSString stringWithFormat:@"已启用 %d · 未启用 %d", (int)store.active.count, inactive];
+        return P17L(@"Config/ModsConfig.xml 不在（首次进游戏后生成）",
+                    @"Config/ModsConfig.xml is missing (generated after first game launch)");
+    NSString *text = [NSString stringWithFormat:P17L(@"已启用 %d · 未启用 %d", @"Enabled %d · disabled %d"),
+                      (int)store.active.count, inactive];
     if (missing)
-        text = [text stringByAppendingFormat:@" · 缺目录 %d", missing];
+        text = [text stringByAppendingFormat:P17L(@" · 缺目录 %d", @" · missing folders %d"), missing];
     return text;
 }
 
@@ -1191,18 +1214,20 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
     if (m.author.length)
         [parts addObject:m.author];
     if (m.official)
-        [parts addObject:@"官方"];
+        [parts addObject:P17L(@"官方", @"Official")];
     if (m.workshop)
-        [parts addObject:[NSString stringWithFormat:@"工坊 %llu", m.workshop]];
+        [parts addObject:[NSString stringWithFormat:P17L(@"工坊 %llu", @"Workshop %llu"), m.workshop]];
     if (!m.compatible)
-        [parts addObject:[NSString stringWithFormat:@"不支持当前版本（只写了 %@）",
+        [parts addObject:[NSString stringWithFormat:P17L(@"不支持当前版本（只写了 %@）",
+                          @"Not compatible with this game version (lists %@ only)"),
                           [m.supported componentsJoinedByString:@" / "]]];
     NSMutableArray<NSString *> *lacking = [NSMutableArray array];
     for (NSString *d in m.dependencies)
         if (![store modForId:d])
             [lacking addObject:P17Plain(d)];
     if (lacking.count)
-        [parts addObject:[NSString stringWithFormat:@"缺依赖：%@", [lacking componentsJoinedByString:@"、"]]];
+        [parts addObject:[NSString stringWithFormat:P17L(@"缺依赖：%@", @"Missing dependency: %@"),
+                          [lacking componentsJoinedByString:@", "]]];
     return [parts componentsJoinedByString:@" · "];
 }
 
@@ -1216,17 +1241,19 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
     self.tableView.estimatedRowHeight = 58;
     [self.tableView registerClass:P17ModCell.class forCellReuseIdentifier:@"mod"];
     __weak P17ModsPageVC *ws = self;
-    _sortButton = launcher_small_button(@"自动排序", ^(UIButton *b) { [ws autoSortTapped:b]; });
-    _editButton = launcher_small_button(@"调整顺序", ^(UIButton *b) { [ws setSorting:!ws.sorting]; });
-    _resetButton = launcher_small_button(@"恢复默认", ^(UIButton *b) { [ws resetTapped:b]; });
+    _sortButton = launcher_small_button(P17L(@"自动排序", @"Auto sort"), ^(UIButton *b) { [ws autoSortTapped:b]; });
+    _editButton = launcher_small_button(P17L(@"调整顺序", @"Reorder"), ^(UIButton *b) { [ws setSorting:!ws.sorting]; });
+    _resetButton = launcher_small_button(P17L(@"恢复默认", @"Reset default"), ^(UIButton *b) { [ws resetTapped:b]; });
     _headline = launcher_label(15, UIFontWeightSemibold, UIColor.labelColor);
     _headline.numberOfLines = 0;
     _detail = launcher_label(12, UIFontWeightRegular, UIColor.secondaryLabelColor);
     _detail.numberOfLines = 0;
     UILabel *hint = launcher_label(11, UIFontWeightRegular, UIColor.tertiaryLabelColor);
     hint.numberOfLines = 0;
-    hint.text = @"开关立即写进 ModsConfig.xml。「自动排序」按 RimSort 社区规则库排：官方内容与 Harmony → 框架 → 其它 → 标了置底的；"
-                 "规则互相矛盾时保持原来的先后，并在报告里说明。";
+    hint.text = P17L(@"开关立即写进 ModsConfig.xml。「自动排序」按 RimSort 社区规则库排：官方内容与 Harmony → 框架 → 其它 → 标了置底的；"
+                      "规则互相矛盾时保持原来的先后，并在报告里说明。",
+                      @"Switches write to ModsConfig.xml immediately. Auto sort follows RimSort's community rules database: official content and Harmony → frameworks → everything else → bottom-marked mods; "
+                      @"conflicting rules keep the current order and are explained in the report.");
     UIStackView *row = launcher_stack(@[_sortButton, _editButton, _resetButton], UILayoutConstraintAxisHorizontal, 8);
     row.distribution = UIStackViewDistributionFillEqually;
     UIStackView *col = launcher_stack(@[_headline, _detail, row, hint], UILayoutConstraintAxisVertical, 10);
@@ -1316,17 +1343,23 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
 
     BOOL can = store.gameDir != nil && store.configLoaded;
     if (!store.gameDir) {
-        self.headline.text = @"游戏不在";
-        self.detail.text = @"到「工具」页点「更新游戏」导入游戏包；mod 文件夹放进 Port17 的 Documents/game/Mods。";
+        self.headline.text = P17L(@"游戏不在", @"Game not found");
+        self.detail.text = P17L(@"到「工具」页点「导入游戏资源」导入游戏包；mod 文件夹放进 Port17 的 Documents/game/Mods。",
+                                @"Use Import game resources on the Tools tab to import a game package; put mod folders in Port17's Documents/game/Mods.");
     } else if (!store.configLoaded) {
-        self.headline.text = [NSString stringWithFormat:@"找到 %lu 个 mod，还没进过游戏", (unsigned long)store.mods.count];
-        self.detail.text = @"ModsConfig.xml 要进一次游戏（到主菜单）才生成，之后在这里开关和排序。";
+        self.headline.text = [NSString stringWithFormat:P17L(@"找到 %lu 个 mod，还没进过游戏",
+                              @"Found %lu mods; the game has not run yet"), (unsigned long)store.mods.count];
+        self.detail.text = P17L(@"ModsConfig.xml 要进一次游戏（到主菜单）才生成，之后在这里开关和排序。",
+                                @"ModsConfig.xml is generated after one game launch (to the main menu); then you can switch and sort mods here.");
     } else {
-        self.headline.text = [NSString stringWithFormat:@"已启用 %lu · 未启用 %lu",
+        self.headline.text = [NSString stringWithFormat:P17L(@"已启用 %lu · 未启用 %lu",
+                              @"Enabled %lu · disabled %lu"),
                               (unsigned long)self.on.count, (unsigned long)off.count];
         self.detail.text = self.sorting
-            ? @"按住右侧的 ≡ 拖动调整加载顺序（从上到下依次加载），完事点「完成」。"
-            : @"从上到下依次加载。点一行看详情；向左滑可以把 Mods/ 里的 mod 移到废纸篓。";
+            ? P17L(@"按住右侧的 ≡ 拖动调整加载顺序（从上到下依次加载），完事点「完成」。",
+                   @"Hold the ≡ handle on the right and drag to set load order (loaded top to bottom), then tap Done.")
+            : P17L(@"从上到下依次加载。点一行看详情；向左滑可以把 Mods/ 里的 mod 移到废纸篓。",
+                   @"Mods load from top to bottom. Tap a row for details; swipe left to move a Mods/ mod to Trash.");
     }
     self.sortButton.enabled = can;
     self.editButton.enabled = can && self.on.count > 1;
@@ -1342,7 +1375,8 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
 {
     NSString *error = [P17ModStore.shared save];
     if (error)
-        launcher_alert(self, @"没保存上", [NSString stringWithFormat:@"%@\n\nMod 列表没有改动生效。", error]);
+        launcher_alert(self, P17L(@"没保存上", @"Could not save"),
+                       [NSString stringWithFormat:P17L(@"%@\n\nMod 列表没有改动生效。", @"%@\n\nThe mod list changes did not take effect."), error]);
     launcher_home_refresh();
     [self refresh];
     return error;
@@ -1352,7 +1386,7 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
 {
     self.sorting = on;
     [self.tableView setEditing:on animated:YES];
-    P17Retitle(self.editButton, on ? @"完成" : @"调整顺序");
+    P17Retitle(self.editButton, on ? P17L(@"完成", @"Done") : P17L(@"调整顺序", @"Reorder"));
     [self refresh];
 }
 
@@ -1384,11 +1418,12 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
 {
     UILabel *label = launcher_label(13, UIFontWeightSemibold, UIColor.secondaryLabelColor);
     switch (self.sections[(NSUInteger)section].integerValue) {
-        case P17SecOn: label.text = self.sorting ? @"已启用（拖动排序）" : @"已启用（加载顺序）"; break;
-        case P17SecOff: label.text = @"未启用"; break;
-        case P17SecMissing: label.text = @"启用了却没有目录"; break;
-        case P17SecBad: label.text = @"游戏不认的目录"; break;
-        default: label.text = @"套在子目录里（游戏不认）"; break;
+        case P17SecOn: label.text = self.sorting ? P17L(@"已启用（拖动排序）", @"Enabled (drag to sort)")
+                                                  : P17L(@"已启用（加载顺序）", @"Enabled (load order)"); break;
+        case P17SecOff: label.text = P17L(@"未启用", @"Disabled"); break;
+        case P17SecMissing: label.text = P17L(@"启用了却没有目录", @"Enabled, but no folder"); break;
+        case P17SecBad: label.text = P17L(@"游戏不认的目录", @"Folders the game cannot use"); break;
+        default: label.text = P17L(@"套在子目录里（游戏不认）", @"Nested in subfolders (game cannot use)"); break;
     }
     UIView *view = [UIView new];
     view.backgroundColor = UIColor.clearColor;
@@ -1421,17 +1456,21 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
         }
     } else if (kind == P17SecMissing) {
         cell.title.text = self.missing[(NSUInteger)indexPath.row];
-        cell.subtitle.text = @"启用了，但 Mods/ 里没有它的目录（被删了，或换包时没带过来）。点一下把它从列表里去掉。";
+        cell.subtitle.text = P17L(@"启用了，但 Mods/ 里没有它的目录（被删了，或换包时没带过来）。点一下把它从列表里去掉。",
+                                  @"It is enabled, but its folder is absent from Mods/ (deleted or not carried over by a new package). Tap to remove it from the list.");
     } else if (kind == P17SecBad) {
         P17Mod *m = self.bad[(NSUInteger)indexPath.row];
-        cell.title.text = m.duplicate ? [NSString stringWithFormat:@"%@（重复）", m.displayName] : m.displayName;
+        cell.title.text = m.duplicate ? [NSString stringWithFormat:P17L(@"%@（重复）", @"%@ (duplicate)"), m.displayName] : m.displayName;
         cell.subtitle.text = m.duplicate
-            ? [NSString stringWithFormat:@"packageId %@ 与另一个目录重复，游戏只认排在前面的那个。点一下把它移到废纸篓。", m.plain]
-            : @"About/About.xml 读不出，或没有 packageId。点一下把它移到废纸篓。";
+            ? [NSString stringWithFormat:P17L(@"packageId %@ 与另一个目录重复，游戏只认排在前面的那个。点一下把它移到废纸篓。",
+                @"packageId %@ duplicates another folder; the game uses the one listed first. Tap to move it to Trash."), m.plain]
+            : P17L(@"About/About.xml 读不出，或没有 packageId。点一下把它移到废纸篓。",
+                   @"About/About.xml cannot be read, or packageId is missing. Tap to move it to Trash.");
         cell.title.textColor = UIColor.systemRedColor;
     } else {
         cell.title.text = self.nested[(NSUInteger)indexPath.row];
-        cell.subtitle.text = @"把里面各 mod 的文件夹挪到 Mods/ 的直接下面，游戏才认。";
+        cell.subtitle.text = P17L(@"把里面各 mod 的文件夹挪到 Mods/ 的直接下面，游戏才认。",
+                                  @"Move each mod folder directly under Mods/ for the game to see it.");
     }
     return cell;
 }
@@ -1503,7 +1542,7 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
         return nil;
     __weak P17ModsPageVC *ws = self;
     UIContextualAction *trash = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
-                                                                         title:@"废纸篓"
+                                                                         title:P17L(@"废纸篓", @"Trash")
                                                                        handler:^(UIContextualAction *action, __kindof UIView *sourceView, void (^done)(BOOL)) {
         (void)action; (void)sourceView;
         [ws confirmTrash:m];
@@ -1541,58 +1580,63 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
 {
     P17ModStore *store = P17ModStore.shared;
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
-    [lines addObject:[NSString stringWithFormat:@"packageId：%@", mod.plain]];
+    [lines addObject:[NSString stringWithFormat:P17L(@"packageId：%@", @"packageId: %@"), mod.plain]];
     if (mod.author.length)
-        [lines addObject:[NSString stringWithFormat:@"作者：%@", mod.author]];
+        [lines addObject:[NSString stringWithFormat:P17L(@"作者：%@", @"Author: %@"), mod.author]];
     if (mod.modVersion.length)
-        [lines addObject:[NSString stringWithFormat:@"版本：%@", mod.modVersion]];
+        [lines addObject:[NSString stringWithFormat:P17L(@"版本：%@", @"Version: %@"), mod.modVersion]];
     if (mod.supported.count)
-        [lines addObject:[NSString stringWithFormat:@"支持游戏版本：%@", [mod.supported componentsJoinedByString:@"、"]]];
+        [lines addObject:[NSString stringWithFormat:P17L(@"支持游戏版本：%@", @"Supported game versions: %@"),
+                          [mod.supported componentsJoinedByString:@", "]]];
     if (mod.workshop)
-        [lines addObject:[NSString stringWithFormat:@"创意工坊：https://steamcommunity.com/sharedfiles/filedetails/?id=%llu", mod.workshop]];
-    [lines addObject:[NSString stringWithFormat:@"目录：%@", mod.folder.lastPathComponent]];
+        [lines addObject:[NSString stringWithFormat:P17L(@"创意工坊：https://steamcommunity.com/sharedfiles/filedetails/?id=%llu",
+                          @"Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=%llu"), mod.workshop]];
+    [lines addObject:[NSString stringWithFormat:P17L(@"目录：%@", @"Folder: %@"), mod.folder.lastPathComponent]];
     if (mod.dependencies.count) {
         NSMutableArray<NSString *> *deps = [NSMutableArray array];
         for (NSString *d in mod.dependencies)
             [deps addObject:[NSString stringWithFormat:@"%@ %@（%@）", [store modForId:d] ? @"✓" : @"✗", P17Plain(d), d]];
-        [lines addObject:[NSString stringWithFormat:@"依赖：%@", [deps componentsJoinedByString:@"，"]]];
+        [lines addObject:[NSString stringWithFormat:P17L(@"依赖：%@", @"Dependencies: %@"),
+                          [deps componentsJoinedByString:@", "]]];
     }
     if (mod.after.count || mod.forceAfter.count)
-        [lines addObject:[NSString stringWithFormat:@"加载在这些之后：%@",
-                          [[mod.after arrayByAddingObjectsFromArray:mod.forceAfter] componentsJoinedByString:@"、"]]];
+        [lines addObject:[NSString stringWithFormat:P17L(@"加载在这些之后：%@", @"Load after: %@"),
+                          [[mod.after arrayByAddingObjectsFromArray:mod.forceAfter] componentsJoinedByString:@", "]]];
     if (mod.before.count || mod.forceBefore.count)
-        [lines addObject:[NSString stringWithFormat:@"加载在这些之前：%@",
-                          [[mod.before arrayByAddingObjectsFromArray:mod.forceBefore] componentsJoinedByString:@"、"]]];
+        [lines addObject:[NSString stringWithFormat:P17L(@"加载在这些之前：%@", @"Load before: %@"),
+                          [[mod.before arrayByAddingObjectsFromArray:mod.forceBefore] componentsJoinedByString:@", "]]];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:mod.displayName
                                                                     message:[lines componentsJoinedByString:@"\n"]
                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:active ? @"停用" : @"启用"
+    [alert addAction:[UIAlertAction actionWithTitle:active ? P17L(@"停用", @"Disable") : P17L(@"启用", @"Enable")
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) {
                                                 (void)a;
                                                 [self setMod:mod active:!active];
                                             }]];
     if (!mod.official) {
-        [alert addAction:[UIAlertAction actionWithTitle:@"移到废纸篓" style:UIAlertActionStyleDestructive
+        [alert addAction:[UIAlertAction actionWithTitle:P17L(@"移到废纸篓", @"Move to Trash") style:UIAlertActionStyleDestructive
                                                 handler:^(UIAlertAction *a) {
                                                     (void)a;
                                                     [self confirmTrash:mod];
                                                 }]];
     }
-    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"好", @"OK") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)confirmTrash:(P17Mod *)mod
 {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"把「%@」移到废纸篓？", mod.displayName]
-                                                                    message:@"文件夹会挪到 Documents/mods-trash/（文件 App 里看得到，想恢复就挪回 Mods/），并从启用列表里去掉。"
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:
+                                                                    [NSString stringWithFormat:P17L(@"把「%@」移到废纸篓？", @"Move %@ to Trash?"), mod.displayName]
+                                                                    message:P17L(@"文件夹会挪到 Documents/mods-trash/（文件 App 里看得到，想恢复就挪回 Mods/），并从启用列表里去掉。",
+                                                                                 @"The folder moves to Documents/mods-trash/ (visible in Files; move it back to Mods/ to restore it) and is removed from the enabled list.")
                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"移到废纸篓" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"移到废纸篓", @"Move to Trash") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
         (void)a;
         [self trash:mod];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -1607,7 +1651,9 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
     NSError *error = nil;
     if (![fm moveItemAtPath:mod.folder toPath:dest error:&error]) {
         boot_log([NSString stringWithFormat:@"Mod 管理：移到废纸篓失败（%@）", error.localizedDescription ?: @"未知错误"]);
-        launcher_alert(self, @"没移成", [NSString stringWithFormat:@"「%@」没挪动：%@", mod.displayName, error.localizedDescription ?: @"未知错误"]);
+        launcher_alert(self, P17L(@"没移成", @"Could not move"),
+                       [NSString stringWithFormat:P17L(@"「%@」没挪动：%@", @"Could not move %@: %@"),
+                        mod.displayName, error.localizedDescription ?: P17L(@"未知错误", @"unknown error")]);
         return;
     }
     [store removeId:mod.plain];
@@ -1618,15 +1664,17 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
 
 - (void)confirmRemoveMissing:(NSString *)plain
 {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"把「%@」从列表里去掉？", plain]
-                                                                    message:@"它启用了，但没有目录：从启用列表里移除后，「缺目录」就不再提示。"
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:
+                                                                    [NSString stringWithFormat:P17L(@"把「%@」从列表里去掉？", @"Remove %@ from the list?"), plain]
+                                                                    message:P17L(@"它启用了，但没有目录：从启用列表里移除后，「缺目录」就不再提示。",
+                                                                                 @"It is enabled but has no folder. Removing it from the enabled list clears the missing-folder warning.")
                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"移除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"移除", @"Remove") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
         (void)a;
         [P17ModStore.shared removeId:plain];
         [self persist];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -1637,23 +1685,25 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
     NSString *report = [store autoSort];
     if ([self persist] == nil) {
         boot_log(@"Mod 管理：自动排序");
-        launcher_show_text(self, @"自动排序", report);
+        launcher_show_text(self, P17L(@"自动排序", @"Auto sort"), report);
     }
 }
 
 - (void)resetTapped:(UIButton *)sender
 {
     (void)sender;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"恢复默认的 mod 列表？"
-                                                                    message:@"只留 RimWorld 核心和官方内容，其它的全部停用（文件不动，随时能再开）。"
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:P17L(@"恢复默认的 mod 列表？",
+                                                                    @"Reset the mod list to default?")
+                                                                    message:P17L(@"只留 RimWorld 核心和官方内容，其它的全部停用（文件不动，随时能再开）。",
+                                                                                 @"Only RimWorld Core and official content stay enabled; everything else is disabled (files are untouched, so you can re-enable them any time).")
                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"恢复默认", @"Reset default") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
         (void)a;
         [P17ModStore.shared resetDefault];
         boot_log(@"Mod 管理：恢复默认列表");
         [self persist];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 

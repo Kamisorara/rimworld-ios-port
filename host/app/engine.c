@@ -404,7 +404,7 @@ int run_engine(const char *bundle_dir, const char *home)
                 {
                     missing = 1;
                     snprintf(buf, sizeof buf, "引擎：Assets.zip 只有 %lld 字节——解压不完整"
-                             "（磁盘满或传输截断），请重新「更新游戏」", (long long)ast.st_size);
+                             "（磁盘满或传输截断），请重新「导入游戏资源」", (long long)ast.st_size);
                     host_log(buf);
                 }
             }

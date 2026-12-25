@@ -1,4 +1,4 @@
-// 工具页：更新游戏（导入 zip）/ 导出存档与日志 / 日志页 / JIT 脚本 / 两个开关（启动器优先、下次启动进诊断）。
+// 工具页：导入游戏资源（选 zip）/ 导出存档与日志 / 日志页 / JIT 脚本 / 语言 / 两个开关（启动器优先、下次启动进诊断）。
 // 小件与日志地基在 launcher.m。
 #import "launcher_internal.h"
 #import "unzip.h"
@@ -16,7 +16,7 @@
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.title = @"日志";
+    self.title = P17L(@"日志", @"Logs");
     self.view.backgroundColor = UIColor.blackColor;
     _textView = [UITextView new];
     _textView.editable = NO;
@@ -145,7 +145,7 @@ void launcher_show_text(UIViewController *vc, NSString *title, NSString *text)
 @end
 
 // 一行开关：标题 + 说明 + 开关，装进玻璃卡。
-UIView *launcher_switch_row(NSString *title, NSString *detail, UISwitch *sw)
+UIView *launcher_switch_row(NSString *title, NSString *detail, UIControl *control)
 {
     UILabel *t = launcher_label(15, UIFontWeightSemibold, UIColor.labelColor);
     t.text = title;
@@ -153,9 +153,9 @@ UIView *launcher_switch_row(NSString *title, NSString *detail, UISwitch *sw)
     d.text = detail;
     UIStackView *text = launcher_stack(@[t, d], UILayoutConstraintAxisVertical, 2);
     [text setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [sw setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [sw setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *row = launcher_stack(@[text, sw], UILayoutConstraintAxisHorizontal, 12);
+    [control setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [control setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *row = launcher_stack(@[text, control], UILayoutConstraintAxisHorizontal, 12);
     row.alignment = UIStackViewAlignmentCenter;
     return launcher_card(row);
 }
@@ -176,12 +176,12 @@ UIViewController *launcher_make_tools_page(LauncherVC *root)
     __weak LauncherToolsPageVC *ws = self;
 
     UILabel *section = launcher_label(13, UIFontWeightSemibold, UIColor.secondaryLabelColor);
-    section.text = @"游戏与数据";
+    section.text = P17L(@"游戏与数据", @"Game and data");
 
-    UIButton *importBtn = launcher_button(@"更新游戏", NO, ^(UIButton *b) { [ws importTapped:b]; });
-    UIButton *exportBtn = launcher_button(@"导出存档与日志", NO, ^(UIButton *b) { [ws exportTapped:b]; });
-    UIButton *logBtn = launcher_button(@"查看日志", NO, ^(UIButton *b) { [ws logTapped:b]; });
-    UIButton *jitBtn = launcher_button(@"JIT 脚本", NO, ^(UIButton *b) { [ws jitScriptTapped:b]; });
+    UIButton *importBtn = launcher_button(P17L(@"导入游戏资源", @"Import game resources"), NO, ^(UIButton *b) { [ws importTapped:b]; });
+    UIButton *exportBtn = launcher_button(P17L(@"导出存档与日志", @"Export saves and logs"), NO, ^(UIButton *b) { [ws exportTapped:b]; });
+    UIButton *logBtn = launcher_button(P17L(@"查看日志", @"View logs"), NO, ^(UIButton *b) { [ws logTapped:b]; });
+    UIButton *jitBtn = launcher_button(P17L(@"JIT 脚本", @"JIT script"), NO, ^(UIButton *b) { [ws jitScriptTapped:b]; });
     UIStackView *buttons1 = launcher_stack(@[importBtn, exportBtn], UILayoutConstraintAxisHorizontal, 8);
     UIStackView *buttons2 = launcher_stack(@[logBtn, jitBtn], UILayoutConstraintAxisHorizontal, 8);
     buttons1.distribution = UIStackViewDistributionFillEqually;
@@ -191,14 +191,23 @@ UIViewController *launcher_make_tools_page(LauncherVC *root)
     [_launcherFirst addTarget:self action:@selector(launcherFirstChanged:) forControlEvents:UIControlEventValueChanged];
     _diag = [UISwitch new];
     [_diag addTarget:self action:@selector(diagChanged:) forControlEvents:UIControlEventValueChanged];
-    UIView *firstRow = launcher_switch_row(@"启动器优先",
-        @"开：打开 app 先到启动器。关：下次启动直接进游戏（启动器出问题时的退路）。", _launcherFirst);
-    UIView *diagRow = launcher_switch_row(@"下次启动进诊断",
-        @"开：下次启动不拉引擎、不跑 setup，直接到启动器（反复导入 / 导出用）。", _diag);
+    UISegmentedControl *language = [[UISegmentedControl alloc] initWithItems:@[P17L(@"中文", @"中文"), @"English"]];
+    language.selectedSegmentIndex = [launcher_language_code() isEqualToString:@"en"] ? 1 : 0;
+    [language addTarget:self action:@selector(languageChanged:) forControlEvents:UIControlEventValueChanged];
+    UIView *languageRow = launcher_switch_row(P17L(@"语言", @"Language"),
+        P17L(@"启动器、Mod 页、创意工坊页和提示使用这里选择的语言。", @"Use the selected language for the launcher, mods, Workshop pages and prompts."), language);
+    UIView *firstRow = launcher_switch_row(P17L(@"启动器优先", @"Launcher first"),
+        P17L(@"开：打开 app 先到启动器。关：下次启动直接进游戏（启动器出问题时的退路）。",
+             @"On: opening the app goes to the launcher first. Off: the next launch goes straight into the game (fallback if the launcher has problems)."),
+        _launcherFirst);
+    UIView *diagRow = launcher_switch_row(P17L(@"下次启动进诊断", @"Start diagnostics next launch"),
+        P17L(@"开：下次启动不拉引擎、不跑 setup，直接到启动器（反复导入 / 导出用）。",
+             @"On: the next launch skips the engine and setup and opens the launcher (useful when repeatedly importing / exporting)."),
+        _diag);
 
     _about = launcher_label(12, UIFontWeightRegular, UIColor.tertiaryLabelColor);
 
-    UIStackView *col = launcher_stack(@[section, buttons1, buttons2, firstRow, diagRow, _about], UILayoutConstraintAxisVertical, 12);
+    UIStackView *col = launcher_stack(@[section, buttons1, buttons2, languageRow, firstRow, diagRow, _about], UILayoutConstraintAxisVertical, 12);
     launcher_page_scroll(self, col, 620);
 }
 
@@ -210,11 +219,13 @@ UIViewController *launcher_make_tools_page(LauncherVC *root)
     _launcherFirst.on = ![NSFileManager.defaultManager fileExistsAtPath:port17_engine_first_path()];
     _diag.on = [NSFileManager.defaultManager fileExistsAtPath:port17_diag_hold_path()];
     _about.text = [NSString stringWithFormat:
-        @"Port17 v%@（%@）\n游戏目录：%@\nMod 配置：%@",
+        P17L(@"Port17 v%@（%@）\n游戏目录：%@\nMod 配置：%@",
+             @"Port17 v%@ (%@)\nGame folder: %@\nMod config: %@"),
         [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"?",
         [NSBundle mainBundle].bundleIdentifier,
-        port17_game_dir() ?: @"（不在）",
-        port17_mods_config_path() ?: @"（还没有 ModsConfig.xml，第一次进游戏后生成）"];
+        port17_game_dir() ?: P17L(@"（不在）", @"(missing)"),
+        port17_mods_config_path() ?: P17L(@"（还没有 ModsConfig.xml，第一次进游戏后生成）",
+                                          @"(no ModsConfig.xml yet; generated after first game launch)")];
 }
 
 - (void)viewWillDisappear:(BOOL)animated
@@ -236,6 +247,11 @@ UIViewController *launcher_make_tools_page(LauncherVC *root)
     }
 }
 
+- (void)languageChanged:(UISegmentedControl *)control
+{
+    launcher_set_language(control.selectedSegmentIndex == 1 ? @"en" : @"zh");
+}
+
 - (void)diagChanged:(UISwitch *)sw
 {
     NSString *flag = port17_diag_hold_path();
@@ -249,13 +265,15 @@ UIViewController *launcher_make_tools_page(LauncherVC *root)
     }
 }
 
-// 引擎在等场景时「更新游戏」不做：换游戏要在引擎没起来的进程里做（引擎已在内存里）。导出只读文件，照常。
+// 引擎在等场景时「导入游戏资源」不做：换游戏要在引擎没起来的进程里做（引擎已在内存里）。导出只读文件，照常。
 - (void)importTapped:(UIButton *)sender
 {
     if (self.root.engineWaiting) {
-        append_log("更新游戏：引擎已就位在等「启动游戏」，这一步现在不做——要换游戏，上划彻底关闭 app 后再打开时先不点启动，"
+        append_log("导入游戏资源：引擎已就位在等「启动游戏」，这一步现在不做——要换游戏，上划彻底关闭 app 后再打开时先不点启动，"
                    "或在「工具」页开「下次启动进诊断」后重开 app");
-        launcher_alert(self, @"现在不能更新游戏", @"引擎已经在内存里等「启动游戏」，换游戏要先彻底关闭 app。想反复导入 / 导出，把「下次启动进诊断」打开后重开 app。");
+        launcher_alert(self, P17L(@"现在不能导入游戏资源", @"Cannot import game resources now"),
+                       P17L(@"引擎已经在内存里等「启动游戏」，换游戏要先彻底关闭 app。想反复导入 / 导出，把「下次启动进诊断」打开后重开 app。",
+                            @"The engine is already in memory waiting for Start game. Fully close the app before changing the game. To import / export repeatedly, turn on Start diagnostics next launch and reopen."));
         return;
     }
     if (sender == nil && self.presentedViewController != nil)

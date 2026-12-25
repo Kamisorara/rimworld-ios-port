@@ -20,14 +20,19 @@ UIStackView *launcher_stack(NSArray<UIView *> *views, UILayoutConstraintAxis axi
 // 页面的滚动底：content 居中窄列（最宽 maxWidth），铺满 vc.view。
 UIScrollView *launcher_page_scroll(UIViewController *vc, UIView *content, CGFloat maxWidth);
 void launcher_alert(UIViewController *vc, NSString *title, NSString *message);
-UIView *launcher_switch_row(NSString *title, NSString *detail, UISwitch *sw);   // 一行开关（标题 + 说明 + 开关），玻璃卡
+UIView *launcher_switch_row(NSString *title, NSString *detail, UIControl *control); // 一行开关 / 分段控件，玻璃卡
 void launcher_show_text(UIViewController *vc, NSString *title, NSString *text);    // 长文本全屏看（排序 / 下载报告）
 NSString *port17_home(void);                                             // NSHomeDirectory()
 NSString *port17_docs_dir(void);                                         // Documents
 NSString *port17_game_dir(void);                                         // Documents/game（找不到 nil）
 NSString *port17_game_version_line(void);                                // Version.txt 第一行（找不到 nil）
-// 设备主语言是不是中文：只用来告诉托管侧回什么话（启动器本身的文案全是中文）。
+// 启动器 UI 是不是中文。默认跟设备主语言；工具页可以改成 English / 中文，选择会持久化。
 BOOL port17_ui_chinese(void);
+// 可见文案在代码里成对写死：P17L(@"启动", @"Start")。诊断日志保持原文，不丢排查线索。
+NSString *launcher_text(NSString *chinese, NSString *english);
+NSString *launcher_language_code(void);       // "zh" / "en"
+void launcher_set_language(NSString *code);   // 保存并广播 Port17LauncherLanguageChanged
+#define P17L(zh, en) launcher_text(zh, en)
 // 本轮日志全文（第一次取时把已落盘的尾巴读进来）。
 NSString *launcher_log_text(void);
 void launcher_sync_stikdebug_scripts(void);     // 随包 stikdebug/*.js → Documents/stikdebug/（launcher.m）
@@ -44,7 +49,7 @@ BOOL launcher_clr_spent_by_setup(void);            // setup 用掉了本进程�
 void launcher_home_refresh(void);        // 刷启动页的状态卡片（页不在时什么都不做）
 NSString *launcher_steam_account(void);  // Steam 记住的登录账号（launcher_steam.m 读私有文件；没有 nil）
 
-// 工具页留的口子：启动页的「更新游戏」切到工具页后直接弹系统文件选择器（没建工具页时只切页）。
+// 工具页留的口子：启动页的「导入游戏资源」切到工具页后直接弹系统文件选择器（没建工具页时只切页）。
 extern void (^launcher_open_import_request)(void);
 
 // 页面构造（各文件实现）

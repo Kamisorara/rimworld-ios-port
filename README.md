@@ -35,7 +35,7 @@ Tested on an iPad (M4, iOS 27).
 - **Memory.** iOS kills the app outright when it passes its memory limit. Since 0.4.45 the app keeps a memory ledger (see `port17-status.txt`) and the trimmer runs on iOS; since 0.4.46 it also trims on its own when the allowance left runs low (`mobile.txt`: `trimIosHeadroom`); since 0.4.47 a second lane walks the footprint down before that floor is ever reached on smaller (8 GB) devices (`trimIosGrowthMb`, active only under `trimIosDamperCeiling`). Long sessions with large mod lists are still untested.
 - **A few PC-only APIs are missing.** External programs cannot be started (links open in Safari instead); a mod that needs one of them may fail — report it with `coreclr-stderr.log`.
 
-Port17's own launcher screen is in Chinese. Its four tabs are `启动` (*Start*), `Mod` (mods), `创意工坊` (*Steam Workshop*) and `工具` (*Tools*); `启动游戏` is *Start the game*, `更新游戏` *Update the game* (in Tools), `导出存档与日志` *Export saves and logs*.
+Port17's own launcher supports English and Simplified Chinese. Starting in 0.4.77, choose **Language → English / 中文** on the Tools tab; the launcher remembers the choice. Its four tabs are `启动` (*Start*), `Mod` (mods), `创意工坊` (*Steam Workshop*) and `工具` (*Tools*); `启动游戏` is *Start the game*, `导入游戏资源` *Import game resources* (in Tools), and `导出存档与日志` *Export saves and logs*.
 
 ## How it works
 
@@ -47,6 +47,7 @@ Port17's own launcher screen is in Chinese. Its four tabs are `启动` (*Start*)
 - **Workshop.** [`workshop/`](workshop/) is a Steam Workshop downloader built on SteamKit2 that runs inside the game.
 - **Launcher first (0.4.75).** The app opens on its launcher. The engine is already running on the main thread but waits for its window scene while the launcher shows this launch's JIT arena, the enabled mods (`ModsConfig.xml`) and the remembered Steam sign-in; tap `启动游戏` to hand the scene over and load the game. Create an empty `port17-engine-first.on` in the app's Documents folder to go straight into the game again. Design notes: [`docs/LAUNCHER-FIRST.md`](docs/LAUNCHER-FIRST.md).
 - **Launcher pages (0.4.76).** The launcher's `Mod` tab is native (it reads the mods' `About/About.xml` and writes `ModsConfig.xml` itself, with RimSort-style auto-sorting from the community rules file), so it works without a JIT session. The `创意工坊` tab signs in to Steam, searches the Workshop and downloads mods before the game loads: in a JIT session the engine's runtime is already up, and a small bridge (`hooks/LauncherBridge.cs` → `host/glfw`) lends it to the launcher, so the game's own Workshop window later finds the same session and download list.
+- **Launcher language (0.4.77).** The native launcher UI can switch between Simplified Chinese and English. The selected language is also passed to the managed Workshop/Steam messages.
 - **Build.** The IPA is produced entirely on GitHub Actions (a macOS runner) by [`host/build-ipa.sh`](host/build-ipa.sh).
 
 ## Install
@@ -66,14 +67,14 @@ From **your own** RimWorld installation (Steam → `steamapps/common/RimWorld`, 
 
 Get the zip (or the files) onto the device by any of these:
 
-- the `更新游戏` button on Port17's screen (called `导入 zip` before 0.4.61) — the system file picker; works with iCloud Drive, AirDrop and other apps' folders;
+- the `导入游戏资源` button on Port17's screen (called `更新游戏` in 0.4.61–0.4.76 and `导入 zip` before that) — the system file picker; works with iCloud Drive, AirDrop and other apps' folders;
 - the Files app: *On My iPad/iPhone → Port17 → Documents*;
 - USB, with Finder;
 - *Share → Open with → Port17* on a `port17…zip` in the Files app.
 
 The first launch rewrites those game files in place for iOS (about half a minute) and then asks you to launch once more.
 
-**Updating the game (0.4.61 or later, on the phone):** when RimWorld ships a new version, update your Steam copy on the PC, pack it again, get the archive onto the phone, then **open Port17 plainly (no StikDebug)** and tap **更新游戏** (update the game) in the launcher's `工具` (*Tools*) tab to pick it. Close Port17 fully and open it once to install: the archive is deleted once installed, and the old game folder is not kept either — only mods and settings are merged into the new one. **Saves, the Workshop sign-in, installed mods and the settings stay.** The first opening re-prepares the game files (about half a minute) and closes by itself; open it once more for the new version. Picked wrong? Pack the older version on the PC again and run 更新游戏 with it.
+**Importing game resources (0.4.61 or later, on the phone):** when RimWorld ships a new version, update your Steam copy on the PC, pack it again, get the archive onto the phone, then **open Port17 plainly (no StikDebug)** and tap **导入游戏资源** (Import game resources) in the launcher's `工具` (*Tools*) tab to pick it. Close Port17 fully and open it once to install: the archive is deleted once installed, and the old game folder is not kept either — only mods and settings are merged into the new one. **Saves, the Workshop sign-in, installed mods and the settings stay.** The first opening re-prepares the game files (about half a minute) and closes by itself; open it once more for the new version. Picked wrong? Pack the older version on the PC again and run Import game resources with it.
 
 ### 4. Launch it (JIT session)
 

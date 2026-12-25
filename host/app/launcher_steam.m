@@ -59,7 +59,7 @@
     NSData *data = [NSJSONSerialization dataWithJSONObject:request options:0 error:&error];
     if (!data) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            done(nil, error.localizedDescription ?: @"请求没能转成 JSON");
+            done(nil, error.localizedDescription ?: P17L(@"请求没能转成 JSON", @"The request could not be converted to JSON"));
         });
         return;
     }
@@ -77,9 +77,9 @@
         NSDictionary *parsed = nil;
         NSString *failure = nil;
         if (rc != 0)
-            failure = @"启动器桥没接上（引擎的运行时不在）";
+            failure = P17L(@"启动器桥没接上（引擎的运行时不在）", @"The launcher bridge is not connected (the engine runtime is absent)");
         else if (!text)
-            failure = @"托管侧没有回复";
+            failure = P17L(@"托管侧没有回复", @"The managed side did not reply");
         else {
             id object = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
             if ([object isKindOfClass:NSDictionary.class])
@@ -158,23 +158,23 @@ static NSString *P17Date(long long unix)
                                            dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterNoStyle];
 }
 
-// 工坊条目的状态字（Downloads 的 ItemState，中文）
+// 工坊条目的状态字（Downloads 的 ItemState，按启动器语言）
 static NSString *P17StateText(NSDictionary<NSString *, id> *item)
 {
     NSInteger state = [item[@"state"] integerValue];
     switch (state) {
-        case 0: return @"未安装";
-        case 1: return @"已是最新";
-        case 2: return @"有更新";
-        case 3: return @"已安装（版本未知）";
-        case 4: return @"等待下载";
-        case 5: return [NSString stringWithFormat:@"下载中 %.0f%%", [item[@"progress"] doubleValue] * 100];
-        case 6: return @"安装中……";
+        case 0: return P17L(@"未安装", @"Not installed");
+        case 1: return P17L(@"已是最新", @"Up to date");
+        case 2: return P17L(@"有更新", @"Update available");
+        case 3: return P17L(@"已安装（版本未知）", @"Installed (version unknown)");
+        case 4: return P17L(@"等待下载", @"Waiting to download");
+        case 5: return [NSString stringWithFormat:P17L(@"下载中 %.0f%%", @"Downloading %.0f%%"), [item[@"progress"] doubleValue] * 100];
+        case 6: return P17L(@"安装中……", @"Installing…");
         case 7: {
             NSString *e = P17Str(item[@"error"]);
-            return e.length ? [@"已装好：" stringByAppendingString:e] : @"已装好";
+            return e.length ? [P17L(@"已装好：", @"Installed: ") stringByAppendingString:e] : P17L(@"已装好", @"Installed");
         }
-        case 8: return [@"失败：" stringByAppendingString:P17Str(item[@"error"])];
+        case 8: return [P17L(@"失败：", @"Failed: ") stringByAppendingString:P17Str(item[@"error"])];
         default: return @"";
     }
 }
@@ -183,12 +183,12 @@ static NSString *P17StateText(NSDictionary<NSString *, id> *item)
 static NSString *P17ResultState(NSString *state)
 {
     if ([state isEqualToString:@"Installed"])
-        return @"已安装";
+        return P17L(@"已安装", @"Installed");
     if ([state isEqualToString:@"Outdated"])
-        return @"有更新";
+        return P17L(@"有更新", @"Update available");
     if ([state isEqualToString:@"Untracked"])
-        return @"已安装（版本未知）";
-    return @"未安装";
+        return P17L(@"已安装（版本未知）", @"Installed (version unknown)");
+    return P17L(@"未安装", @"Not installed");
 }
 
 // ---- 二维码：CoreImage 生成（一个码块一个像素），再整数倍最近邻放大到白底位图上，四周留 4 个码块 ----
@@ -396,7 +396,8 @@ UIViewController *launcher_make_steam_page(LauncherVC *root)
 
 static NSString *P17DefaultHint(void)
 {
-    return @"搜到的或从「我的订阅」加进来的 mod 列在下面，勾选后点「下载 / 更新选中」。";
+    return P17L(@"搜到的或从「我的订阅」加进来的 mod 列在下面，勾选后点「下载 / 更新选中」。",
+                @"Mods found in search or added from My subscriptions appear below. Tick them, then tap Download / update selected.");
 }
 
 @implementation P17SteamPageVC
@@ -490,10 +491,14 @@ static NSString *P17DefaultHint(void)
     UILabel *note = launcher_label(13, UIFontWeightRegular, UIColor.secondaryLabelColor);
     note.numberOfLines = 0;
     note.text = self.root.engineWaiting
-        ? @"Steam 和创意工坊要引擎的运行时，正在等它起来（启动钩报到后这里自动接上）。一直是这样的话，看「工具」页的日志里有没有 [launcher] bridge installed。"
-        : @"Steam 和创意工坊要引擎的运行时（CoreCLR）：普通打开 app 没有 JIT，起不了引擎，这一页就用不上。\n\n"
-          "从 LiveContainer 的「Launch with JIT」或 StikDebug 拉起 Port17，进启动器后这里就能登录 Steam、搜索和下载 mod。"
-          "\n\nMod 的开关和排序不依赖它，在「Mod」页。";
+        ? P17L(@"Steam 和创意工坊要引擎的运行时，正在等它起来（启动钩报到后这里自动接上）。一直是这样的话，看「工具」页的日志里有没有 [launcher] bridge installed。",
+               @"Steam and the Workshop need the engine runtime. It is starting, and the page connects automatically once the startup hook reports in. If it stays this way, check the Tools tab logs for [launcher] bridge installed.")
+        : P17L(@"Steam 和创意工坊要引擎的运行时（CoreCLR）：普通打开 app 没有 JIT，起不了引擎，这一页就用不上。\n\n"
+               "从 LiveContainer 的「Launch with JIT」或 StikDebug 拉起 Port17，进启动器后这里就能登录 Steam、搜索和下载 mod。"
+               "\n\nMod 的开关和排序不依赖它，在「Mod」页。",
+               @"Steam and the Workshop need the engine runtime (CoreCLR). A normal app launch has no JIT, so it cannot start the engine or use this page.\n\n"
+               "Launch Port17 from LiveContainer's Launch with JIT or through StikDebug. After the launcher opens, this page can sign in to Steam and search for or download mods."
+               "\n\nMod switches and ordering do not need it; use the Mods tab.");
     _noteCard = launcher_card(note);
 
     // Steam 卡：状态、说明、二维码、账号密码表单、验证码表单、连接 / 退出、计时开关
@@ -508,42 +513,44 @@ static NSString *P17DefaultHint(void)
     _qrView.layer.masksToBounds = YES;
     [_qrView.widthAnchor constraintEqualToConstant:200].active = YES;
     [_qrView.heightAnchor constraintEqualToConstant:200].active = YES;
-    _accountField = launcher_field(@"Steam 账号名 / 邮箱", NO);
+    _accountField = launcher_field(P17L(@"Steam 账号名 / 邮箱", @"Steam account / email"), NO);
     _accountField.delegate = self;
-    _passwordField = launcher_field(@"密码（只用这一次，不保存）", YES);
+    _passwordField = launcher_field(P17L(@"密码（只用这一次，不保存）", @"Password (used once, not saved)"), YES);
     _passwordField.delegate = self;
-    UIButton *signIn = launcher_button(@"用账号密码登录", NO, ^(UIButton *b) { [ws signInTapped:b]; });
+    UIButton *signIn = launcher_button(P17L(@"用账号密码登录", @"Sign in with account and password"), NO, ^(UIButton *b) { [ws signInTapped:b]; });
     _formStack = launcher_stack(@[_accountField, _passwordField, signIn], UILayoutConstraintAxisVertical, 8);
-    _codeField = launcher_field(@"验证码", NO);
+    _codeField = launcher_field(P17L(@"验证码", @"Verification code"), NO);
     _codeField.keyboardType = UIKeyboardTypeNumberPad;
     _codeField.delegate = self;
-    UIButton *sendCode = launcher_button(@"提交验证码", NO, ^(UIButton *b) { [ws codeTapped:b]; });
+    UIButton *sendCode = launcher_button(P17L(@"提交验证码", @"Submit code"), NO, ^(UIButton *b) { [ws codeTapped:b]; });
     _codeStack = launcher_stack(@[_codeField, sendCode], UILayoutConstraintAxisVertical, 8);
-    _connectButton = launcher_small_button(@"连接 Steam", ^(UIButton *b) { [ws connectTapped:b]; });
-    _signOutButton = launcher_small_button(@"退出登录", ^(UIButton *b) { [ws signOutTapped:b]; });
+    _connectButton = launcher_small_button(P17L(@"连接 Steam", @"Connect Steam"), ^(UIButton *b) { [ws connectTapped:b]; });
+    _signOutButton = launcher_small_button(P17L(@"退出登录", @"Sign out"), ^(UIButton *b) { [ws signOutTapped:b]; });
     UIStackView *row = launcher_stack(@[_connectButton, _signOutButton], UILayoutConstraintAxisHorizontal, 8);
     row.alignment = UIStackViewAlignmentCenter;
     _playingSwitch = [UISwitch new];
     _playingSwitch.onTintColor = port17_accent();
     [_playingSwitch addTarget:self action:@selector(playingChanged) forControlEvents:UIControlEventValueChanged];
-    _playingRow = launcher_switch_row(@"在 Steam 上计时",
-        @"开：启动器连着 Steam 期间，向 Steam 计入 RimWorld 的游戏时间（要有记住的登录）。", _playingSwitch);
+    _playingRow = launcher_switch_row(P17L(@"在 Steam 上计时", @"Count Steam playtime"),
+        P17L(@"开：启动器连着 Steam 期间，向 Steam 计入 RimWorld 的游戏时间（要有记住的登录）。",
+             @"On: while the launcher is connected to Steam, report RimWorld playtime to Steam (requires a remembered sign-in)."),
+        _playingSwitch);
     UIStackView *steam = launcher_stack(@[_stateLabel, _messageLabel, _qrView, _formStack, _codeStack, row, _playingRow],
                                         UILayoutConstraintAxisVertical, 12);
     _steamCard = launcher_card(steam);
 
     // 工坊卡：搜索、订阅 / 检查更新 / 全选、下载、状态
-    _searchField = launcher_field(@"搜创意工坊：mod 名 / 关键词", NO);
+    _searchField = launcher_field(P17L(@"搜创意工坊：mod 名 / 关键词", @"Search Workshop: mod name / keywords"), NO);
     _searchField.delegate = self;
     _searchField.returnKeyType = UIReturnKeySearch;
-    UIButton *search = launcher_button(@"搜索", NO, ^(UIButton *b) { [ws searchTapped:b page:1 append:NO]; });
+    UIButton *search = launcher_button(P17L(@"搜索", @"Search"), NO, ^(UIButton *b) { [ws searchTapped:b page:1 append:NO]; });
     UIStackView *searchRow = launcher_stack(@[_searchField, search], UILayoutConstraintAxisHorizontal, 8);
-    UIButton *subs = launcher_small_button(@"我的订阅", ^(UIButton *b) { [ws subsTapped:b]; });
-    UIButton *check = launcher_small_button(@"检查更新", ^(UIButton *b) { [ws checkTapped:b]; });
-    _selectButton = launcher_small_button(@"全选", ^(UIButton *b) { [ws selectTapped:b]; });
+    UIButton *subs = launcher_small_button(P17L(@"我的订阅", @"My subscriptions"), ^(UIButton *b) { [ws subsTapped:b]; });
+    UIButton *check = launcher_small_button(P17L(@"检查更新", @"Check updates"), ^(UIButton *b) { [ws checkTapped:b]; });
+    _selectButton = launcher_small_button(P17L(@"全选", @"Select all"), ^(UIButton *b) { [ws selectTapped:b]; });
     UIStackView *tools = launcher_stack(@[subs, check, _selectButton], UILayoutConstraintAxisHorizontal, 8);
     tools.distribution = UIStackViewDistributionFillEqually;
-    _downloadButton = launcher_button(@"下载 / 更新选中", YES, ^(UIButton *b) { [ws downloadTapped:b]; });
+    _downloadButton = launcher_button(P17L(@"下载 / 更新选中", @"Download / update selected"), YES, ^(UIButton *b) { [ws downloadTapped:b]; });
     _statusLabel = launcher_label(12, UIFontWeightRegular, UIColor.secondaryLabelColor);
     _statusLabel.numberOfLines = 0;
     UIStackView *workshop = launcher_stack(@[searchRow, tools, _downloadButton, _statusLabel], UILayoutConstraintAxisVertical, 10);
@@ -586,7 +593,7 @@ static NSString *P17DefaultHint(void)
     if (!ready || bridge.inFlightCount > 0)
         return;
     if (!self.languageSent) {
-        // 启动器全中文，设备的语言只用来让托管侧回中文的话
+        // 页面重建时会回到这里，所以语言切换后的下一个 tick 会把新选择告诉托管侧。
         self.languageSent = YES;
         [bridge call:@"lang" params:@{@"zh": @(port17_ui_chinese())} completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
             (void)reply;
@@ -647,7 +654,7 @@ static NSString *P17DefaultHint(void)
         [P17Bridge.shared call:@"report" params:nil completion:^(NSDictionary<NSString *, id> *r, NSString *error) {
             NSArray *lines = error ? nil : r[@"lines"];
             if ([lines isKindOfClass:NSArray.class] && lines.count && self.view.window && !self.presentedViewController)
-                launcher_show_text(self, @"下载报告", [lines componentsJoinedByString:@"\n"]);
+                launcher_show_text(self, P17L(@"下载报告", @"Download report"), [lines componentsJoinedByString:@"\n"]);
         }];
     }
     self.wasBusy = self.busy;
@@ -673,22 +680,24 @@ static NSString *P17DefaultHint(void)
     BOOL waiting = [state isEqualToString:@"WaitingApproval"];
     BOOL online = [state isEqualToString:@"Online"];
     NSString *title = @"Steam";
-    if ([state isEqualToString:@"Off"]) title = @"未连接 Steam";
-    else if ([state isEqualToString:@"Connecting"]) title = @"正在连接 Steam……";
-    else if (signedOut) title = @"登录 Steam";
-    else if ([state isEqualToString:@"Authenticating"]) title = @"正在验证……";
-    else if (needCode) title = @"需要验证码";
-    else if (waiting) title = @"等待确认";
-    else if ([state isEqualToString:@"LoggingOn"]) title = @"正在登录……";
-    else if (online) title = self.account.length ? [NSString stringWithFormat:@"已登录：%@", self.account] : @"已登录";
+    if ([state isEqualToString:@"Off"]) title = P17L(@"未连接 Steam", @"Not connected to Steam");
+    else if ([state isEqualToString:@"Connecting"]) title = P17L(@"正在连接 Steam……", @"Connecting to Steam…");
+    else if (signedOut) title = P17L(@"登录 Steam", @"Sign in to Steam");
+    else if ([state isEqualToString:@"Authenticating"]) title = P17L(@"正在验证……", @"Authenticating…");
+    else if (needCode) title = P17L(@"需要验证码", @"Verification code needed");
+    else if (waiting) title = P17L(@"等待确认", @"Waiting for confirmation");
+    else if ([state isEqualToString:@"LoggingOn"]) title = P17L(@"正在登录……", @"Signing in…");
+    else if (online) title = self.account.length ? [NSString stringWithFormat:P17L(@"已登录：%@", @"Signed in: %@"), self.account] : P17L(@"已登录", @"Signed in");
     _stateLabel.text = title;
     NSString *message = self.message;
     if (needCode && self.codePrompt.length)
         message = self.codePrompt;
     else if (signedOut && message.length == 0)
-        message = @"用 Steam 手机 App 扫码，或在下面输入账号名和密码。密码只用这一次、不保存；记住的是 Steam 发的登录令牌（在 app 私有目录，「退出登录」会删掉）。";
+        message = P17L(@"用 Steam 手机 App 扫码，或在下面输入账号名和密码。密码只用这一次、不保存；记住的是 Steam 发的登录令牌（在 app 私有目录，「退出登录」会删掉）。",
+                       @"Scan with the Steam mobile app, or enter the account name and password below. The password is used once and not saved; what is remembered is Steam's sign-in token (in the app's private folder, deleted by Sign out).");
     else if (waiting && message.length == 0)
-        message = @"在 Steam 手机 App 里确认这次登录（Steam → 通知）。";
+        message = P17L(@"在 Steam 手机 App 里确认这次登录（Steam → 通知）。",
+                       @"Confirm this sign-in in the Steam mobile app (Steam → Notifications).");
     _messageLabel.text = message;
     _messageLabel.hidden = message.length == 0;
     _qrView.hidden = !((signedOut || waiting) && self.qr.length > 0);
@@ -705,11 +714,11 @@ static NSString *P17DefaultHint(void)
 - (void)updateButtons
 {
     UIButtonConfiguration *config = _downloadButton.configuration;
-    config.title = self.busy ? @"下载中……" : [NSString stringWithFormat:@"下载 / 更新选中（%ld）", (long)self.chosen];
+    config.title = self.busy ? P17L(@"下载中……", @"Downloading…") : [NSString stringWithFormat:P17L(@"下载 / 更新选中（%ld）", @"Download / update selected (%ld)"), (long)self.chosen];
     _downloadButton.configuration = config;
     _downloadButton.enabled = self.chosen > 0 && !self.busy;
     config = _selectButton.configuration;
-    config.title = self.chosen > 0 ? @"全不选" : @"全选";
+    config.title = self.chosen > 0 ? P17L(@"全不选", @"Deselect all") : P17L(@"全选", @"Select all");
     _selectButton.configuration = config;
     _selectButton.enabled = !self.busy;
 }
@@ -718,7 +727,7 @@ static NSString *P17DefaultHint(void)
 {
     NSString *text = self.managedStatus.length ? self.managedStatus
                                                : (self.localNote.length ? self.localNote : (self.bridgeError.length
-                                                     ? [NSString stringWithFormat:@"桥出错：%@（会自动重试）", self.bridgeError]
+                                                     ? [NSString stringWithFormat:P17L(@"桥出错：%@（会自动重试）", @"Bridge error: %@ (will retry automatically)"), self.bridgeError]
                                                      : P17DefaultHint()));
     _statusLabel.text = text;
     [self sizeHeader];
@@ -732,11 +741,11 @@ static NSString *P17DefaultHint(void)
         if ([P17Str(item[@"id"]) isEqualToString:identifier]) {
             NSInteger state = [item[@"state"] integerValue];
             if (state == 1 || state == 7)
-                return @"已安装";
+                return P17L(@"已安装", @"Installed");
             if (state == 2)
-                return @"有更新";
+                return P17L(@"有更新", @"Update available");
             if (state == 3)
-                return @"已安装（版本未知）";
+                return P17L(@"已安装（版本未知）", @"Installed (version unknown)");
         }
     }
     return P17ResultState(P17Str(one[@"state"]));
@@ -780,10 +789,10 @@ static NSString *P17DefaultHint(void)
     UILabel *label = launcher_label(13, UIFontWeightSemibold, UIColor.secondaryLabelColor);
     if (section == P17SecResults)
         label.text = self.searchText.length
-            ? [NSString stringWithFormat:@"搜索「%@」的结果（%lu）", self.searchText, (unsigned long)self.results.count]
-            : [NSString stringWithFormat:@"订阅最多的 mod（%lu）", (unsigned long)self.results.count];
+            ? [NSString stringWithFormat:P17L(@"搜索「%@」的结果（%lu）", @"Results for “%@” (%lu)"), self.searchText, (unsigned long)self.results.count]
+            : [NSString stringWithFormat:P17L(@"订阅最多的 mod（%lu）", @"Most subscribed mods (%lu)"), (unsigned long)self.results.count];
     else
-        label.text = [NSString stringWithFormat:@"下载列表（%lu）", (unsigned long)self.items.count];
+        label.text = [NSString stringWithFormat:P17L(@"下载列表（%lu）", @"Download list (%lu)"), (unsigned long)self.items.count];
     UIView *view = [UIView new];
     view.backgroundColor = UIColor.clearColor;
     label.frame = CGRectMake(20, 6, tableView.bounds.size.width - 40, 24);
@@ -798,7 +807,7 @@ static NSString *P17DefaultHint(void)
         if (row >= self.results.count) {
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"plain" forIndexPath:indexPath];
             cell.backgroundColor = UIColor.clearColor;
-            cell.textLabel.text = @"更多结果……";
+            cell.textLabel.text = P17L(@"更多结果……", @"More results…");
             cell.textLabel.textColor = port17_accent();
             cell.accessoryType = UITableViewCellAccessoryNone;
             return cell;
@@ -813,10 +822,10 @@ static NSString *P17DefaultHint(void)
             [parts addObject:P17Size(size)];
         NSString *updated = P17Date([one[@"updated"] longLongValue]);
         if (updated.length)
-            [parts addObject:[@"更新于 " stringByAppendingString:updated]];
+            [parts addObject:[P17L(@"更新于 ", @"Updated ") stringByAppendingString:updated]];
         long long subs = [one[@"subs"] longLongValue];
         if (subs > 0)
-            [parts addObject:[NSString stringWithFormat:@"%lld 人订阅", subs]];
+            [parts addObject:[NSString stringWithFormat:P17L(@"%lld 人订阅", @"%lld subscribers"), subs]];
         NSString *desc = P17Str(one[@"desc"]);
         if (desc.length)
             [parts addObject:desc];
@@ -829,7 +838,8 @@ static NSString *P17DefaultHint(void)
     if (self.items.count == 0) {
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"plain" forIndexPath:indexPath];
         cell.backgroundColor = UIColor.clearColor;
-        cell.textLabel.text = @"还没有条目：搜索后点一条结果，或点「我的订阅」 / 「检查更新」。";
+            cell.textLabel.text = P17L(@"还没有条目：搜索后点一条结果，或点「我的订阅」 / 「检查更新」。",
+                                       @"No entries yet: search, tap a result, or use My subscriptions / Check updates.");
         cell.textLabel.textColor = UIColor.secondaryLabelColor;
         cell.textLabel.numberOfLines = 0;
         cell.accessoryType = UITableViewCellAccessoryNone;
@@ -840,12 +850,12 @@ static NSString *P17DefaultHint(void)
     cell.title.text = P17Str(item[@"title"]);
     NSMutableArray<NSString *> *parts = [NSMutableArray array];
     if ([item[@"collection"] boolValue])
-        [parts addObject:@"合集（里面的 mod 已各自列出）"];
+        [parts addObject:P17L(@"合集（里面的 mod 已各自列出）", @"Collection (its mods are listed separately)")];
     long long size = [item[@"size"] longLongValue];
     if (size > 0)
         [parts addObject:P17Size(size)];
     if ([item[@"requiredBy"] longLongValue] > 0)
-        [parts addObject:[NSString stringWithFormat:@"另一个 mod（%@）需要它", P17Str(item[@"requiredBy"])]];
+        [parts addObject:[NSString stringWithFormat:P17L(@"另一个 mod（%@）需要它", @"Required by another mod (%@)"), P17Str(item[@"requiredBy"])]];
     cell.subtitle.text = [parts componentsJoinedByString:@" · "];
     cell.badge.text = P17StateText(item);
     NSInteger state = [item[@"state"] integerValue];
@@ -917,7 +927,7 @@ static NSString *P17DefaultHint(void)
     NSString *account = [_accountField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSString *password = _passwordField.text;
     if (account.length == 0 || password.length == 0) {
-        launcher_alert(self, @"还没填完", @"账号名和密码都要填。");
+        launcher_alert(self, P17L(@"还没填完", @"Not all fields are filled"), P17L(@"账号名和密码都要填。", @"Both the account name and password are required."));
         return;
     }
     [self.view endEditing:YES];
@@ -955,10 +965,11 @@ static NSString *P17DefaultHint(void)
 - (void)signOutTapped:(UIButton *)sender
 {
     (void)sender;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"退出 Steam 登录？"
-                                                                    message:@"记住的登录令牌会删掉（下次要重新登录）；已下载的 mod 不受影响。"
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:P17L(@"退出 Steam 登录？", @"Sign out of Steam?")
+                                                                    message:P17L(@"记住的登录令牌会删掉（下次要重新登录）；已下载的 mod 不受影响。",
+                                                                                 @"The remembered sign-in token is deleted (you must sign in again next time); downloaded mods are unaffected.")
                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"退出" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"退出", @"Sign out") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
         (void)a;
         boot_log(@"创意工坊：退出登录");
         [P17Bridge.shared call:@"signout" params:nil completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
@@ -966,7 +977,7 @@ static NSString *P17DefaultHint(void)
                 [self applyStatus:reply];
         }];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
@@ -994,12 +1005,12 @@ static NSString *P17DefaultHint(void)
     } else {
         text = self.searchText ?: @"";
     }
-    self.localNote = @"正在搜索工坊……";
+    self.localNote = P17L(@"正在搜索工坊……", @"Searching the Workshop…");
     [self showStatus];
     [P17Bridge.shared call:@"search" params:@{@"text": text, @"page": @(page)} completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
         NSArray *found = reply[@"results"];
         if (error || ![reply[@"ok"] boolValue] || ![found isKindOfClass:NSArray.class]) {
-            self.localNote = [NSString stringWithFormat:@"搜索失败：%@", error ?: P17Str(reply[@"error"])];
+            self.localNote = [NSString stringWithFormat:P17L(@"搜索失败：%@", @"Search failed: %@"), error ?: P17Str(reply[@"error"])];
             [self showStatus];
             return;
         }
@@ -1012,7 +1023,8 @@ static NSString *P17DefaultHint(void)
         } else {
             [self.list reloadSections:[NSIndexSet indexSetWithIndex:P17SecResults] withRowAnimation:UITableViewRowAnimationNone];
         }
-        self.localNote = append ? nil : (found.count ? nil : @"没有搜到。换个关键词试试；留空点「搜索」是订阅最多的 mod。");
+        self.localNote = append ? nil : (found.count ? nil : P17L(@"没有搜到。换个关键词试试；留空点「搜索」是订阅最多的 mod。",
+                                                                 @"No results. Try different keywords; searching with no query lists the most subscribed mods."));
         [self showStatus];
     }];
 }
@@ -1020,22 +1032,25 @@ static NSString *P17DefaultHint(void)
 - (void)resultTapped:(NSDictionary<NSString *, id> *)one
 {
     NSString *state = [self stateOfResult:one];
-    if ([state isEqualToString:@"已安装"] || [state isEqualToString:@"已安装（版本未知）"]) {
-        self.localNote = @"这个 mod 已经装着了。要查它有没有新版本，点「检查更新」。";
+    if ([state isEqualToString:P17L(@"已安装", @"Installed")] ||
+        [state isEqualToString:P17L(@"已安装（版本未知）", @"Installed (version unknown)")]) {
+        self.localNote = P17L(@"这个 mod 已经装着了。要查它有没有新版本，点「检查更新」。",
+                              @"This mod is already installed. To check for a newer version, tap Check updates.");
         [self showStatus];
         return;
     }
-    self.localNote = @"正在读取这个 mod 的信息……";
+    self.localNote = P17L(@"正在读取这个 mod 的信息……", @"Reading this mod's details…");
     [self showStatus];
     [P17Bridge.shared call:@"add" params:@{@"text": P17Str(one[@"id"])} completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
         if (error || ![reply[@"ok"] boolValue]) {
-            self.localNote = [NSString stringWithFormat:@"没加上：%@", error ?: P17Str(reply[@"error"])];
+            self.localNote = [NSString stringWithFormat:P17L(@"没加上：%@", @"Could not add: %@"), error ?: P17Str(reply[@"error"])];
             [self showStatus];
             return;
         }
         self.managedStatus = @"";
         [self applyItems:reply];
-        self.localNote = [NSString stringWithFormat:@"「%@」已加进下载列表并勾选，点「下载 / 更新选中」。", P17Str(one[@"title"])];
+        self.localNote = [NSString stringWithFormat:P17L(@"「%@」已加进下载列表并勾选，点「下载 / 更新选中」。",
+                                                         @"%@ was added to the download list and ticked. Tap Download / update selected."), P17Str(one[@"title"])];
         [self showStatus];
     }];
 }
@@ -1044,12 +1059,13 @@ static NSString *P17DefaultHint(void)
 {
     (void)sender;
     boot_log(@"创意工坊：读取我的订阅");
-    self.localNote = @"正在读取订阅……（订阅多的话要一会儿）";
+    self.localNote = P17L(@"正在读取订阅……（订阅多的话要一会儿）", @"Reading subscriptions… (this can take a while with many subscriptions)");
     [self showStatus];
     [P17Bridge.shared call:@"subscriptions" params:nil completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
         self.managedStatus = @"";
         if (error || ![reply[@"ok"] boolValue]) {
-            self.localNote = [NSString stringWithFormat:@"没读到订阅：%@（要先登录 Steam）", error ?: P17Str(reply[@"error"])];
+            self.localNote = [NSString stringWithFormat:P17L(@"没读到订阅：%@（要先登录 Steam）", @"Could not read subscriptions: %@ (sign in to Steam first)"),
+                             error ?: P17Str(reply[@"error"])];
             [self showStatus];
             return;
         }
@@ -1063,12 +1079,12 @@ static NSString *P17DefaultHint(void)
 {
     (void)sender;
     boot_log(@"创意工坊：检查已装 mod 的更新");
-    self.localNote = @"正在检查已装的工坊 mod……";
+    self.localNote = P17L(@"正在检查已装的工坊 mod……", @"Checking installed Workshop mods…");
     [self showStatus];
     [P17Bridge.shared call:@"installed" params:nil completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
         self.managedStatus = @"";
         if (error || ![reply[@"ok"] boolValue]) {
-            self.localNote = [NSString stringWithFormat:@"没检查成：%@", error ?: P17Str(reply[@"error"])];
+            self.localNote = [NSString stringWithFormat:P17L(@"没检查成：%@", @"Could not check updates: %@"), error ?: P17Str(reply[@"error"])];
             [self showStatus];
             return;
         }

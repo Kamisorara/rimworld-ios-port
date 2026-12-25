@@ -12,6 +12,7 @@
 #import "unzip.h"
 #import "status.h"
 #import "jit26.h"
+#import <Foundation/Foundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
@@ -288,8 +289,35 @@ NSString *port17_game_version_line(void)
 
 BOOL port17_ui_chinese(void)
 {
-    NSString *lang = NSLocale.preferredLanguages.firstObject ?: @"en";
-    return [lang hasPrefix:@"zh"];
+    return [launcher_language_code() isEqualToString:@"zh"];
+}
+
+NSString *launcher_language_code(void)
+{
+    NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"port17.launcher.language"];
+    if ([saved isEqualToString:@"zh"] || [saved isEqualToString:@"en"])
+        return saved;
+    NSString *system = NSLocale.preferredLanguages.firstObject ?: @"en";
+    return [system hasPrefix:@"zh"] ? @"zh" : @"en";
+}
+
+NSString *launcher_text(NSString *chinese, NSString *english)
+{
+    return port17_ui_chinese() ? chinese : english;
+}
+
+void launcher_set_language(NSString *code)
+{
+    if (![code isEqualToString:@"zh"] && ![code isEqualToString:@"en"])
+        return;
+    if ([launcher_language_code() isEqualToString:code])
+        return;
+    [[NSUserDefaults standardUserDefaults] setObject:code forKey:@"port17.launcher.language"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    boot_log(port17_ui_chinese() ? @"启动器语言：中文" : @"Launcher language: English");
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:@"Port17LauncherLanguageChanged" object:nil];
+    });
 }
 
 UILabel *launcher_label(CGFloat size, UIFontWeight weight, UIColor *color)
@@ -449,6 +477,6 @@ void launcher_alert(UIViewController *vc, NSString *title, NSString *message)
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
                                                                     message:message
                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"好", @"OK") style:UIAlertActionStyleDefault handler:nil]];
     [vc presentViewController:alert animated:YES completion:nil];
 }

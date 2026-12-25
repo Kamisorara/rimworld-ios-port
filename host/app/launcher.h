@@ -6,7 +6,7 @@
 //   launcher_home.m    容器（页签）+ 启动页（状态卡片 + 「启动游戏」）
 //   launcher_mods.m    Mod 管理（原生：扫 About.xml、读写 ModsConfig.xml、RimSort 式自动排序）
 //   launcher_steam.m   Steam 登录 + 创意工坊（经 glfw 的启动器桥调托管 PortWorkshop）+ 启动器桥的原生这头
-//   launcher_tools.m   工具页（更新游戏 / 导出 / 日志 / JIT 脚本 / 两个开关）+ 日志页 / 长文本页
+//   launcher_tools.m   工具页（导入游戏资源 / 导出 / 日志 / JIT 脚本 / 语言 / 两个开关）+ 日志页 / 长文本页
 // 页面之间的接口在 launcher_internal.h；本头只有 main.m 要的。
 #ifndef PORT17_LAUNCHER_H
 #define PORT17_LAUNCHER_H
