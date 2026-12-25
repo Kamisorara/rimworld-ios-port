@@ -154,7 +154,8 @@ Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downlo
 
 搜索结果点一条 = 加进列表并勾选；「下载 / 更新选中（n）」开始下载，列表里看进度，收工弹报告并让 Mod 页重扫
 （新 mod 在「未启用」里，要自己在 Mod 页开）。二维码用 CoreImage 的 `CIQRCodeGenerator`（`build-ipa.sh` 链接
-`-framework CoreImage`）。
+`-framework CoreImage`）：生成器一个码块出一个像素，再整数倍最近邻放大到白底位图上、四周留 4 个码块——
+直接对 CIImage 做缩放是线性插值，放大十几倍后码块的边全是渐变，手机扫得慢甚至扫不出。
 
 ### 卡片在引擎前读什么（全是文件，不碰 CoreCLR）
 

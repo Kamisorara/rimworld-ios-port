@@ -191,7 +191,8 @@ static NSString *P17ResultState(NSString *state)
     return @"未安装";
 }
 
-// ---- 二维码：CoreImage 画，白底黑点 ----
+// ---- 二维码：CoreImage 生成（一个码块一个像素），再整数倍最近邻放大到白底位图上，四周留 4 个码块 ----
+// （直接对 CIImage 做缩放是线性插值：放大十几倍后每个码块的边都是渐变，手机扫得慢甚至扫不出）
 
 static UIImage *P17QrImage(NSString *text, CGFloat points)
 {
@@ -204,22 +205,40 @@ static UIImage *P17QrImage(NSString *text, CGFloat points)
     CIImage *code = generator.outputImage;
     if (!code)
         return nil;
-    CGFloat pixels = points * UIScreen.mainScreen.scale;
+    static CIContext *context;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        context = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer: @YES}];
+    });
     CGRect extent = code.extent;
-    CGAffineTransform fit = CGAffineTransformMakeScale(pixels / extent.size.width, pixels / extent.size.height);
-    CIImage *scaled = [code imageByApplyingTransform:fit];
-    CIFilter *color = [CIFilter filterWithName:@"CIFalseColor"];
-    if (color) {
-        [color setValue:scaled forKey:@"inputImage"];
-        [color setValue:[CIColor colorWithRed:1 green:1 blue:1 alpha:1] forKey:@"inputColor0"];
-        [color setValue:[CIColor colorWithRed:0 green:0 blue:0 alpha:1] forKey:@"inputColor1"];
-        scaled = color.outputImage ?: scaled;
+    if (extent.size.width < 1 || extent.size.height < 1)
+        return nil;
+    CGImageRef small = [context createCGImage:code fromRect:extent];
+    if (!small)
+        return nil;
+    CGFloat scale = UIScreen.mainScreen.scale;
+    NSInteger unit = (NSInteger)floor(points * scale / (extent.size.width + 8)); // 一个码块占几个像素
+    if (unit < 1)
+        unit = 1;
+    CGFloat modules = extent.size.width + 8, quiet = 4 * unit;
+    CGFloat side = modules * unit;
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef bitmap = CGBitmapContextCreate(NULL, (size_t)side, (size_t)side, 8, 0, colorSpace, kCGImageAlphaPremultipliedLast);
+    UIImage *result = nil;
+    if (bitmap) {
+        CGContextSetInterpolationQuality(bitmap, kCGInterpolationNone);
+        CGContextSetRGBFillColor(bitmap, 1, 1, 1, 1);
+        CGContextFillRect(bitmap, CGRectMake(0, 0, side, side));
+        CGContextDrawImage(bitmap, CGRectMake(quiet, quiet, extent.size.width * unit, extent.size.height * unit), small);
+        CGImageRef image = CGBitmapContextCreateImage(bitmap);
+        if (image) {
+            result = [UIImage imageWithCGImage:image scale:scale orientation:UIImageOrientationUp];
+            CGImageRelease(image);
+        }
+        CGContextRelease(bitmap);
     }
-    CIContext *context = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer: @YES}];
-    CGImageRef image = [context createCGImage:scaled fromRect:CGRectIntegral(scaled.extent)];
-    UIImage *result = image ? [UIImage imageWithCGImage:image] : nil;
-    if (image)
-        CFRelease(image);
+    CGImageRelease(small);
+    CGColorSpaceRelease(colorSpace);
     return result;
 }
 
@@ -423,9 +442,11 @@ static NSString *P17DefaultHint(void)
     [_timer invalidate];
 }
 
+// 容器收纳时的 appearance 回调 + 容器自己的那一份，viewWillAppear 可能来两次：计时器换新，不叠。
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    [_timer invalidate];
     [self tick];
     _timer = [NSTimer scheduledTimerWithTimeInterval:0.6 target:self selector:@selector(tick) userInfo:nil repeats:YES];
 }
