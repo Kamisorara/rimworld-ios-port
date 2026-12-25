@@ -8,11 +8,15 @@
 // 0.4.73 launcher first: in engine mode the scene goes to the launcher until the player taps
 // 「启动游戏」 (SceneDelegate below); the engine keeps waiting for its willConnect exactly as it
 // did at launch, so its UIApplicationMain stays the only one and the main-thread rule holds.
+// 0.4.74: the scene only reaches the host if the engine's app delegate is made to hand out the
+// host's SceneDelegate (scene gate below) — on 5041 it names its own WaylithSceneDelegate.
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #import "host.h"
 #import "unzip.h"
 #import "status.h"
@@ -47,6 +51,7 @@
 static UIBackgroundTaskIdentifier g_engineBgTask = (UIBackgroundTaskIdentifier)~(NSUInteger)0; // = UIBackgroundTaskInvalid（extern const 当不了编译期常量）
 static id g_bgTaskObserver = nil; // 观察者令牌要持有（不持有可能被提前释放，重挂静默失效）
 static id g_activeObserver = nil, g_inactiveObserver = nil;
+static id g_engineSceneDelegate = nil; // 转交给引擎的 WaylithSceneDelegate 实例（UIScene.delegate 是 weak，见 handOverToEngine）
 
 // waylithaudio 的帧停摆看门狗要区分前后台（后台显示链接本来就停，不算停摆）——宿主
 // 在这里通报状态。宿主链接了 -lwaylithaudio，符号直接可用。
@@ -119,10 +124,13 @@ static void engine_observe_lifecycle(void)
     // 先持断言再转交（此时 UIApplicationMain 已在跑，sharedApplication 可用）
     engine_hold_background_task();
     engine_main_heartbeat();
-    id engineDelegate = [[waylith alloc] init];
-    scene.delegate = engineDelegate;
-    if ([engineDelegate respondsToSelector:@selector(scene:willConnectToSession:options:)])
-        [engineDelegate scene:scene willConnectToSession:session options:options];
+    // UIScene.delegate 是 weak：转交后引擎的 delegate 由宿主强持有到进程结束（否则出了这个方法就被放掉，
+    // 之后 sceneDidDisconnect / 重连等回调没人接；引擎直连时 UIKit 自己创建的 delegate 活多久它就活多久）。
+    // 回调都是引擎的静态 thunk、不读 self，alloc/init 即可用——0.4.29–0.4.66 真机跑通的就是这条链。
+    g_engineSceneDelegate = [[waylith alloc] init];
+    scene.delegate = g_engineSceneDelegate;
+    if ([g_engineSceneDelegate respondsToSelector:@selector(scene:willConnectToSession:options:)])
+        [g_engineSceneDelegate scene:scene willConnectToSession:session options:options];
 }
 
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options
@@ -189,6 +197,80 @@ static void engine_observe_lifecycle(void)
 }
 
 @end
+
+// ---- 启动器优先的场景闸（0.4.74）----
+// 0.4.73 真机裁决：JIT 会话直接进引擎，宿主 SceneDelegate 的 willConnect 一行日志都没有。原因是 5041 的
+// WaylithApplicationDelegate 自己回答 UIKit 的场景配置——application:configurationForConnectingSceneSession:options:
+// 返回 delegateClass = WaylithSceneDelegate 的 UISceneConfiguration，UIKit 就把 scene 直接连给引擎，宿主不在环里
+// （0.4.66 及之前有「scene 转交引擎」这行，0.4.68 起没有；中间只有游戏 DLL 从 5014 换成 5041，main.m /
+// Info.plist 没动）。启动器优先要先把这一问截下来。
+// 时机：引擎的 RunCore 先注册 App Delegate 类再调 UIApplicationMain，UIKit 的首次初始化、didFinishLaunching 都
+// 排在场景连接之前，离类注册有几十到几百毫秒。后台线程盯 objc_getClass，类一出现就把这个方法的 IMP 换成宿主的：
+// 先调引擎原方法（TraceCallback 配对、配置名与角色照旧），只把 delegateClass 改成 SceneDelegate。
+// 一次性：UIKit 问过之后原 IMP 装回，之后的场景连接还给引擎。没截到（竞态）= 引擎直接拿 scene，与 0.4.72 相同；
+// 日志写明闸装没装上、距开闸多少毫秒。
+static Method g_sceneGateMethod = NULL;
+static IMP g_sceneGateOriginal = NULL;
+
+static id port17_engine_scene_config(id self, SEL _cmd, UIApplication *application,
+                                     UISceneSession *session, NSObject *options)
+{
+    Method method = g_sceneGateMethod;
+    IMP original = g_sceneGateOriginal;
+    if (method != NULL && original != NULL)
+        method_setImplementation(method, original); // 一次性：之后的场景连接还给引擎
+    UISceneConfiguration *config = nil;
+    if (original != NULL)
+        config = ((id (*)(id, SEL, UIApplication *, UISceneSession *, NSObject *))original)(
+            self, _cmd, application, session, options);
+    if (!config) // 引擎原方法抛了（它自己上报后返回 nil）：按它本来的样子造一个
+        config = [UISceneConfiguration configurationWithName:@"Default" sessionRole:session.role];
+    config.delegateClass = SceneDelegate.class;
+    append_log("⚠️ 启动器优先：引擎的场景配置已截下——scene 交给宿主 SceneDelegate，点「启动游戏」再转交");
+    return config;
+}
+
+static BOOL scene_gate_install(void)
+{
+    Class cls = NSClassFromString(@"WaylithApplicationDelegate");
+    if (cls == Nil)
+        return NO;
+    Method method = class_getInstanceMethod(cls, @selector(application:configurationForConnectingSceneSession:options:));
+    if (method == NULL)
+        return NO;
+    g_sceneGateMethod = method;
+    g_sceneGateOriginal = method_getImplementation(method);
+    method_setImplementation(method, (IMP)port17_engine_scene_config);
+    return YES;
+}
+
+static void scene_gate_watch(void)
+{
+    CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+    while (CFAbsoluteTimeGetCurrent() - start < 60.0)
+    {
+        if (scene_gate_install())
+        {
+            append_log([[NSString stringWithFormat:
+                @"[scene gate] 已装上：引擎 App Delegate 的场景配置换成宿主的（距开闸 %.1f ms）",
+                (CFAbsoluteTimeGetCurrent() - start) * 1000.0] UTF8String]);
+            return;
+        }
+        usleep(250);
+    }
+    append_log("[scene gate] 60 秒内没等到引擎的 App Delegate 类——闸没装上，引擎直接拿场景");
+}
+
+// 只在引擎模式、且没有 port17-engine-first.on 时开（退路 = 老路直进引擎）。
+static void port17_scene_gate_arm(void)
+{
+    static BOOL armed = NO;
+    if (armed)
+        return;
+    armed = YES;
+    append_log("[scene gate] 开闸：盯引擎 App Delegate 类的注册，一出现就把它的场景配置换成宿主的");
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ scene_gate_watch(); });
+}
 
 // 崩溃信号：落一行打点 + 把 coreclr-stderr.log 尾部抢救进持久化的 port17-ui.log（M1 的 best-effort），
 // 然后交还系统默认处理写 .ips 报告。没有任何信号行而进程消失 = SIGKILL（jetsam/看门狗）。
@@ -463,8 +545,14 @@ int main(int argc, char *argv[])
                 // 与 0.4.0 回退裁决的区别只在场景：SceneDelegate 收到 willConnect 先盖启动器，
                 // 玩家点「启动游戏」才转交——引擎的 UIApplicationMain 仍是进程里第一次也是
                 // 唯一一次（不碰 UIKit 双 UIApplicationMain 的未知数），主线程规矩不变。
-                // 退路：Documents/port17-engine-first.on 在 = 立即转交（老路）。v2（AndroidPlatform
+                // 0.4.74：场景要先被截到宿主这边（场景闸，见 port17_scene_gate_arm）——5041 的引擎
+                // App Delegate 自己把 scene 连给 WaylithSceneDelegate，0.4.73 的 willConnect 根本没被调。
+                // 退路：Documents/port17-engine-first.on 在 = 不装闸（老路直进引擎）。v2（AndroidPlatform
                 // + 大线程 + 桥）仍关着（engine.c 不置 WAYLITH_BACKEND，v10 补丁休眠无害）。
+                if ([NSFileManager.defaultManager fileExistsAtPath:port17_engine_first_path()])
+                    boot_log(@"port17-engine-first.on 在：不装场景闸，引擎直接拿场景（老路）");
+                else
+                    port17_scene_gate_arm();
                 boot_log(@"引擎模式：游戏目录在且已改写，主线程跑引擎；场景先给启动器，点「启动游戏」转交");
                 const char *bundle = [[NSBundle mainBundle].bundlePath UTF8String];
                 const char *home = [NSHomeDirectory() UTF8String];

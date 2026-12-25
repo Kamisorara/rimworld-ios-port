@@ -45,7 +45,7 @@ Port17's own launcher screen is in Chinese (`启动游戏` = *Start the game*, `
 - **On-device set-up.** The first run patches the game's own assemblies in place with Mono.Cecil ([`setup/`](setup/)): machine type, OS detection and a short list of APIs that do not exist on iOS. No PC-side tool is needed.
 - **Managed layer.** [`hooks/`](hooks/) and [`mobile/`](mobile/) load with the game as a start-up hook: runtime shims for the engine, touch input, mod import and preparation, Harmony/MonoMod support, and small per-app fixes for iOS.
 - **Workshop.** [`workshop/`](workshop/) is a Steam Workshop downloader built on SteamKit2 that runs inside the game.
-- **Launcher first (0.4.73).** The app opens on its launcher. The engine is already running on the main thread but waits for its window scene while the launcher shows this launch's JIT arena, the enabled mods (`ModsConfig.xml`) and the remembered Steam sign-in; tap `启动游戏` to hand the scene over and load the game. Create an empty `port17-engine-first.on` in the app's Documents folder to go straight into the game again. Design notes: [`docs/LAUNCHER-FIRST.md`](docs/LAUNCHER-FIRST.md).
+- **Launcher first (0.4.74).** The app opens on its launcher. The engine is already running on the main thread but waits for its window scene while the launcher shows this launch's JIT arena, the enabled mods (`ModsConfig.xml`) and the remembered Steam sign-in; tap `启动游戏` to hand the scene over and load the game. Create an empty `port17-engine-first.on` in the app's Documents folder to go straight into the game again. Design notes: [`docs/LAUNCHER-FIRST.md`](docs/LAUNCHER-FIRST.md).
 - **Build.** The IPA is produced entirely on GitHub Actions (a macOS runner) by [`host/build-ipa.sh`](host/build-ipa.sh).
 
 ## Install
@@ -87,7 +87,7 @@ iOS gives an ordinary app no executable memory, and this runtime needs it for JI
 **SideStore (manual fallback):**
 
 1. **Once:** install StikDebug and import its pairing file; install a VPN app that provides JIT (for example LocalDevVPN), switch it on and stay on the same Wi-Fi network; import [`rw17-jit26.js`](probe/stikdebug/rw17-jit26.js) into StikDebug straight from Port17's launcher — tap **JIT 脚本** and pick StikDebug in the share sheet (or, from StikDebug's import, choose Files → On My iPad → Port17 → stikdebug). The script ships inside the IPA and is refreshed on every install; no computer needed.
-2. **Every time:** in StikDebug run `rw17-jit26` with **Port17** as the target. Port17 waits for the arena (up to 120 seconds) and then starts the game; the script window can be closed once it reports `detached`.
+2. **Every time:** in StikDebug run `rw17-jit26` with **Port17** as the target. Port17 waits for the arena (up to 120 seconds) and then opens its launcher — tap `启动游戏` to start the game; the script window can be closed once it reports `detached`.
 
 ### 5. Mods and saves
 
