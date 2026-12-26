@@ -127,7 +127,8 @@ return，不再进入 `OnUpdate` / 音频更新——主菜单是一张静态图
   `ModMetaDataInternal.InitVersionedData` 一致。官方内容没有 `<name>`，用中文名（核心 / 皇权 / 文化 / 生物科技 /
   异象 / 奥德赛）。工坊来历：`.workshop` 第一行，或 `About/PublishedFileId.txt`，或目录名就是 id。
 - **写 `ModsConfig.xml`**（`Documents/AppData/LocalLow/<公司>/<产品>/Config/`，公司/产品名走两层目录找，不写死）：
-  `<activeMods>` 里核心永远在、排第一，其余按列表顺序去重；`<knownExpansions>` = 文件里的 ∪ 这次扫到的官方
+  `<activeMods>` 里核心必须存在，但不强制排第一；列表按玩家顺序去重。Harmony / Prepatcher 和社区规则标
+  `before Core` 的 mod 可以合法排在 Core 前。`<knownExpansions>` = 文件里的 ∪ 这次扫到的官方
   内容（没记过的，游戏启动时会自己启用，见 `ModsConfig` 静态构造函数的 `IsExpansionNew`）；`<version>` 写
   `Version.txt` 第一行（游戏只看 major.minor，不符就整份重置）。文件在才改得了：第一次改之前存一份原件
   `ModsConfig.xml.orig`，以后每次存上一版 `ModsConfig.xml.bak`。开关、拖动、自动排序、恢复默认都是即改即存。
@@ -213,7 +214,8 @@ Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downlo
    文件 app 里 `Config/ModsConfig.xml` 跟着变（旁边多出 `.orig` / `.bak`）；「调整顺序」能拖，「完成」后顺序
    保持；0.4.81 是长按 mod 行出拖影、整行拖动，不出现也不要求右侧 `≡` 手柄；拖动过程中界面不卡、不逐次写盘；
    「自动排序」先显示进行中、不出主线程长卡顿，出报告（先在报告里看
-   「调整了 N 个」，再回游戏内 Mods 页看顺序）；「恢复默认」只剩核心与
+   「调整了 N 个」，再回游戏内 Mods 页看顺序）；把 Harmony 拖到 Core 前、保存并进游戏后顺序不回退；
+   「恢复默认」只剩核心与
    官方；点一行出详情；向左滑把一个 mod 移到废纸篓后它从列表消失、`Documents/mods-trash/` 里出现。
    进游戏后 Mods 页的顺序、启用与启动器里设的一致。
 2. **创意工坊页（JIT 会话）**：日志先有 `[launcher] bridge installed`，切到这页出两张卡（没有「要引擎的

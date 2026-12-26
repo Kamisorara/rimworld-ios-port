@@ -782,11 +782,18 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
             [fm removeItemAtPath:bak error:nil];
         [fm copyItemAtPath:self.configPath toPath:bak error:nil];
     }
-    // 核心永远在，排第一
-    NSMutableArray<NSString *> *active = [NSMutableArray arrayWithObject:@"ludeon.rimworld"];
+    // Preserve the user's load order exactly. Core is still required, but Harmony and rules marked
+    // "before Core" may legitimately sit above it, so the writer must not force it to position 1.
+    NSMutableArray<NSString *> *active = [NSMutableArray array];
+    BOOL hasCore = NO;
     for (NSString *id in _active)
-        if (![id isEqualToString:@"ludeon.rimworld"] && ![active containsObject:id])
+        if (![active containsObject:id]) {
             [active addObject:id];
+            if ([id isEqualToString:@"ludeon.rimworld"])
+                hasCore = YES;
+        }
+    if (!hasCore)
+        [active addObject:@"ludeon.rimworld"];
     // 见过的官方内容：文件里的 + 这次扫到的（没记的，游戏启动时会自己启用）
     NSMutableArray<NSString *> *known = [_knownExpansions mutableCopy];
     for (P17Mod *m in _mods)
@@ -1268,9 +1275,9 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
     _detail.numberOfLines = 0;
     UILabel *hint = launcher_label(11, UIFontWeightRegular, UIColor.tertiaryLabelColor);
     hint.numberOfLines = 0;
-    hint.text = P17L(@"长按已启用的 mod 行可以直接拖动排序。「自动排序」按 RimSort 社区规则库排：官方内容与 Harmony → 框架 → 其它 → 标了置底的；"
+    hint.text = P17L(@"长按已启用的 mod 行可以直接拖动排序，Harmony 可以放在核心前。「自动排序」按规则排：Harmony / Prepatcher 和标为 Core 前的 → 官方内容 → 框架 → 其它 → 标了置底的；"
                       "规则互相矛盾时保持原来的先后，并在报告里说明。",
-                      @"Long-press an enabled mod row to drag it. Auto sort follows RimSort's community rules database: official content and Harmony → frameworks → everything else → bottom-marked mods; "
+                      @"Long-press an enabled mod row to drag it; Harmony may sit before Core. Auto sort follows RimSort's community rules database: Harmony / Prepatcher and anything marked before Core → official content → frameworks → everything else → bottom-marked mods; "
                       @"conflicting rules keep the current order and are explained in the report.");
     UIStackView *row = launcher_stack(@[_sortButton, _editButton, _resetButton], UILayoutConstraintAxisHorizontal, 8);
     row.distribution = UIStackViewDistributionFillEqually;
