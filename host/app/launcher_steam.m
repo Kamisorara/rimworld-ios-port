@@ -15,6 +15,8 @@
 @property (class, nonatomic, readonly) P17Bridge *shared;
 @property (atomic, assign) NSInteger inFlightCount;   // 正在跑的请求（此时不轮询：请求是串行排队的）
 @property (nonatomic) BOOL closed;                    // 场景已转交引擎
+@property (nonatomic) BOOL autoStartSent;             // 有记住的登录时，第一次状态轮询自动连 Steam
+@property (nonatomic) BOOL subscriptionsSent;         // 登录成功后自动读一次订阅，不反复触发
 @property (readonly, nonatomic) BOOL ready;
 // 请求 = params 加上 op，JSON 发过去；托管侧回 {"ok":true,…} 或 {"ok":false,"error":…}。
 // 完成后在主线程回调：reply 为 nil 时 error 说明原因。
@@ -382,6 +384,7 @@ static const NSInteger P17SecResults = 0, P17SecList = 1;
 @property (copy, nonatomic) NSString *managedStatus, *localNote, *bridgeError, *itemsSignature;
 @property (strong, nonatomic) NSArray<NSDictionary<NSString *, id> *> *items, *results;
 @property (nonatomic) BOOL busy, wasBusy, remembered, playing, searched, flip, languageSent, wasReady, moreResults;
+@property (nonatomic) BOOL subscriptionsRequest;       // 页面上的一次“读取订阅”请求还没回第一份应答
 @property (nonatomic) NSInteger chosen, page;
 @property (copy, nonatomic) NSString *searchText;
 @property (strong, nonatomic) NSTimer *timer;
@@ -639,6 +642,21 @@ static NSString *P17DefaultHint(void)
     [self layoutSteamCard];
     [self updateButtons];
     [self showStatus];
+    if ([self.state isEqualToString:@"Off"] && self.remembered && !P17Bridge.shared.autoStartSent) {
+        P17Bridge.shared.autoStartSent = YES;
+        boot_log(@"创意工坊：发现记住的登录，自动连接 Steam");
+        [P17Bridge.shared call:@"start" params:nil completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
+            if (error || ![reply[@"ok"] boolValue]) {
+                self.localNote = error ?: P17Str(reply[@"error"]);
+                [self showStatus];
+            } else {
+                [self applyStatus:reply];
+            }
+        }];
+        return;
+    }
+    if ([self.state isEqualToString:@"Online"] && !P17Bridge.shared.subscriptionsSent && !self.subscriptionsRequest && !self.busy)
+        [self loadSubscriptions:nil automatic:YES];
 }
 
 - (void)applyItems:(NSDictionary<NSString *, id> *)reply
@@ -1058,14 +1076,29 @@ static NSString *P17DefaultHint(void)
 - (void)subsTapped:(UIButton *)sender
 {
     (void)sender;
+    [self loadSubscriptions:sender automatic:NO];
+}
+
+// 有记住的登录时自动做一次；下载列表不清空，订阅条目并进去，过期的自动勾上。
+- (void)loadSubscriptions:(UIButton *)sender automatic:(BOOL)automatic
+{
+    (void)sender;
+    if (self.subscriptionsRequest || self.busy)
+        return;
+    if (automatic)
+        P17Bridge.shared.subscriptionsSent = YES;
     boot_log(@"创意工坊：读取我的订阅");
     self.localNote = P17L(@"正在读取订阅……（订阅多的话要一会儿）", @"Reading subscriptions… (this can take a while with many subscriptions)");
     [self showStatus];
+    self.subscriptionsRequest = YES;
     [P17Bridge.shared call:@"subscriptions" params:nil completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
+        self.subscriptionsRequest = NO;
         self.managedStatus = @"";
         if (error || ![reply[@"ok"] boolValue]) {
             self.localNote = [NSString stringWithFormat:P17L(@"没读到订阅：%@（要先登录 Steam）", @"Could not read subscriptions: %@ (sign in to Steam first)"),
                              error ?: P17Str(reply[@"error"])];
+            if (automatic)
+                P17Bridge.shared.subscriptionsSent = NO;
             [self showStatus];
             return;
         }

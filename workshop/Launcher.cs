@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading;
 using SteamKit2;
 using SteamKit2.Internal;
 
@@ -15,8 +14,8 @@ namespace PortWorkshop
 	/// LauncherBridge while the game is not loaded yet (the engine waits for its scene until the player starts it).
 	/// A request is a JSON object with an "op"; the answer is JSON. Nothing here touches the game: it is Session
 	/// and Downloads as the game's own window uses them, so a session or a list begun in the launcher is the one the
-	/// window finds later. What takes time (a download, a sign-in waiting for a code) is started and polled ("status",
-	/// "items"); what the window waits for on its own thread (reading the subscriptions, a search) is waited for here.
+	/// window finds later. What takes time (a download, a sign-in waiting for a code, subscriptions, installed items)
+	/// is started and polled ("status", "items"); a search stays a single call.
 	/// The launcher has no game window for Report's box: "report" takes what the downloads put in place.
 	/// </summary>
 	public static class Launcher
@@ -65,25 +64,24 @@ namespace PortWorkshop
 						return Close();
 					case "items":
 						return Items();
+					// The native side polls Items/Status; starting a worker here keeps one bridge call from
+					// holding the launcher's serial queue while a large subscription list is read.
 					case "add":
 						if (!Downloads.Busy)
 						{
 							Downloads.AddFromText(Text(req, "text"));
-							WaitIdle();
 						}
 						return Items();
 					case "subscriptions":
 						if (!Downloads.Busy)
 						{
 							Downloads.AddSubscriptions();
-							WaitIdle();
 						}
 						return Items();
 					case "installed":
 						if (!Downloads.Busy)
 						{
 							Downloads.AddInstalled();
-							WaitIdle();
 						}
 						return Items();
 					case "select":
@@ -160,15 +158,6 @@ namespace PortWorkshop
 			{
 			}
 			return new Version(1, 7);
-		}
-
-		/// <summary>For what Run started on a worker: until it is done, to a minute. (Run makes no new one while one goes on.)</summary>
-		private static void WaitIdle()
-		{
-			for (int i = 0; i < 600 && Downloads.Busy; i++)
-			{
-				Thread.Sleep(100);
-			}
 		}
 
 		// ---- the sign-in ----

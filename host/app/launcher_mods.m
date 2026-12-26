@@ -582,13 +582,14 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
 @property (strong, nonatomic) NSMutableArray<NSString *> *knownExpansions;
 @property (nonatomic) BOOL configLoaded;
 @property (nonatomic) NSInteger generation;             // 工坊往 Mods/ 装了东西就加一
+@property (atomic, assign) BOOL sortRunning;            // autoSort 在后台线程读规则和启用列表
 - (void)reload;
 - (void)ensureFresh;
 - (P17Mod *)modForId:(NSString *)packageId;
 - (NSArray<P17Mod *> *)activeMods;     // 有目录的启用 mod，按加载顺序
 - (NSArray<NSString *> *)missing;      // 启用了却没有目录的 id（官方内容不算）
 - (NSString *)save;                    // 写 ModsConfig.xml；出错回原因，成功 nil
-- (NSString *)autoSort;
+- (NSString *)autoSort:(NSArray<P17Mod *> **)orderOut;
 - (void)setMod:(P17Mod *)mod active:(BOOL)on;
 - (void)reorderActive:(NSArray<P17Mod *> *)order;
 - (void)removeId:(NSString *)plain;
@@ -861,7 +862,7 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
     _active = active;
 }
 
-- (NSString *)autoSort
+- (NSString *)autoSort:(NSArray<P17Mod *> **)orderOut
 {
     static NSArray<NSString *> *official, *first, *frameworks;
     static dispatch_once_t once;
@@ -873,6 +874,8 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
                        @"imranfish.xmlextensions", @"sindre0830.universum"];
     });
     NSArray<P17Mod *> *mods = self.activeMods;
+    if (orderOut)
+        *orderOut = @[];
     if (mods.count == 0)
         return P17L(@"没有启用的 mod。", @"No mods are enabled.");
     NSString *rulesDate = nil;
@@ -1062,7 +1065,9 @@ static void P17Closure(NSArray<P17SortEntry *> *start, BOOL backwards)
         [report appendFormat:P17L(@"\n\n社区规则库标注为不兼容：\n%@", @"\n\nMarked incompatible by the community rules database:\n%@"),
          [lines componentsJoinedByString:@"\n"]];
     }
-    [self reorderActive:order];
+    // The caller applies the order on the main thread, after the rule walk has left the UI thread.
+    if (orderOut)
+        *orderOut = order;
     return report;
 }
 
@@ -1091,7 +1096,8 @@ NSString *port17_mods_config_path(void)
 NSString *launcher_mods_summary(int *activeOut, int *inactiveOut, int *missingOut)
 {
     P17ModStore *store = P17ModStore.shared;
-    [store ensureFresh];
+    if (!store.sortRunning)
+        [store ensureFresh];
     NSArray<P17Mod *> *on = [store activeMods];
     int missing = (int)store.missing.count;
     NSMutableSet<NSString *> *onSet = [NSMutableSet set];
@@ -1186,6 +1192,8 @@ static const NSInteger P17SecOn = 0, P17SecOff = 1, P17SecMissing = 2, P17SecBad
 @property (strong, nonatomic) NSArray<P17Mod *> *on, *off, *bad;
 @property (strong, nonatomic) NSArray<NSString *> *missing, *nested;
 @property (nonatomic) BOOL sorting;              // 「调整顺序」中：拖动，不显示开关
+@property (nonatomic) BOOL sortingBusy;          // 自动排序在后台跑：按钮停住，页面不重扫
+@property (nonatomic) BOOL orderDirty;           // 拖动只改内存顺序；完成 / 离开页面时一次写盘
 @property (strong, nonatomic) UILabel *headline, *detail;
 @property (strong, nonatomic) UIButton *sortButton, *editButton, *resetButton;
 - (void)refresh;
@@ -1283,6 +1291,15 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
     [self refresh];
 }
 
+- (void)viewWillDisappear:(BOOL)animated
+{
+    [super viewWillDisappear:animated];
+    if (self.sortingBusy)
+        return;
+    if (self.sorting && self.orderDirty)
+        [self setSorting:NO];
+}
+
 - (void)viewDidLayoutSubviews
 {
     [super viewDidLayoutSubviews];
@@ -1310,7 +1327,8 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
 // 工坊往 Mods/ 装了东西（桥那边通知）：页在屏上且没在排序就重扫
 - (void)modsChanged
 {
-    if (self.view.window && !self.sorting)
+    P17ModStore *store = P17ModStore.shared;
+    if (self.view.window && !self.sorting && !self.sortingBusy && !store.sortRunning)
         [self refresh];
 }
 
@@ -1341,7 +1359,7 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
         [sections addObject:@(P17SecNested)];
     self.sections = sections;
 
-    BOOL can = store.gameDir != nil && store.configLoaded;
+    BOOL can = store.gameDir != nil && store.configLoaded && !self.sortingBusy && !store.sortRunning;
     if (!store.gameDir) {
         self.headline.text = P17L(@"游戏不在", @"Game not found");
         self.detail.text = P17L(@"到「工具」页点「导入游戏资源」导入游戏包；mod 文件夹放进 Port17 的 Documents/game/Mods。",
@@ -1355,14 +1373,16 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
         self.headline.text = [NSString stringWithFormat:P17L(@"已启用 %lu · 未启用 %lu",
                               @"Enabled %lu · disabled %lu"),
                               (unsigned long)self.on.count, (unsigned long)off.count];
-        self.detail.text = self.sorting
+        self.detail.text = self.sortingBusy
+            ? P17L(@"正在按规则排序……完成后再弹报告。", @"Sorting by the rules… the report opens when it finishes.")
+            : self.sorting
             ? P17L(@"按住右侧的 ≡ 拖动调整加载顺序（从上到下依次加载），完事点「完成」。",
                    @"Hold the ≡ handle on the right and drag to set load order (loaded top to bottom), then tap Done.")
             : P17L(@"从上到下依次加载。点一行看详情；向左滑可以把 Mods/ 里的 mod 移到废纸篓。",
                    @"Mods load from top to bottom. Tap a row for details; swipe left to move a Mods/ mod to Trash.");
     }
     self.sortButton.enabled = can;
-    self.editButton.enabled = can && self.on.count > 1;
+    self.editButton.enabled = can && self.on.count > 1 && !self.sortingBusy;
     self.resetButton.enabled = can;
     if (!can && self.sorting)
         [self setSorting:NO];
@@ -1384,6 +1404,24 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
 
 - (void)setSorting:(BOOL)on
 {
+    if (self.sortingBusy)
+        return;
+    if (!on && self.orderDirty) {
+        self.orderDirty = NO;
+        P17ModStore *store = P17ModStore.shared;
+        [store ensureFresh];
+        [store reorderActive:self.on];
+        NSString *error = [store save];
+        self.sorting = NO;
+        [self.tableView setEditing:NO animated:YES];
+        P17Retitle(self.editButton, P17L(@"调整顺序", @"Reorder"));
+        launcher_home_refresh();
+        [self refresh];
+        if (error)
+            launcher_alert(self, P17L(@"没保存上", @"Could not save"),
+                           [NSString stringWithFormat:P17L(@"%@\n\nMod 列表没有改动生效。", @"%@\n\nThe mod list changes did not take effect."), error]);
+        return;
+    }
     self.sorting = on;
     [self.tableView setEditing:on animated:YES];
     P17Retitle(self.editButton, on ? P17L(@"完成", @"Done") : P17L(@"调整顺序", @"Reorder"));
@@ -1521,7 +1559,7 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
     [order insertObject:m atIndex:(NSUInteger)to.row];
     [P17ModStore.shared reorderActive:order];
     self.on = order;
-    [self persist];
+    self.orderDirty = YES;
 }
 
 - (NSIndexPath *)tableView:(UITableView *)tableView willSelectRowAtIndexPath:(NSIndexPath *)indexPath
@@ -1682,11 +1720,30 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
 {
     (void)sender;
     P17ModStore *store = P17ModStore.shared;
-    NSString *report = [store autoSort];
-    if ([self persist] == nil) {
-        boot_log(@"Mod 管理：自动排序");
-        launcher_show_text(self, P17L(@"自动排序", @"Auto sort"), report);
-    }
+    if (self.sortingBusy || !P17ModStore.shared.configLoaded)
+        return;
+    self.sortingBusy = YES;
+    store.sortRunning = YES;
+    [self refresh];
+    __weak P17ModsPageVC *ws = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray<P17Mod *> *order = nil;
+        NSString *report = [store autoSort:&order];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            store.sortRunning = NO;
+            P17ModsPageVC *me = ws;
+            if (!me)
+                return;
+            me.sortingBusy = NO;
+            if (order)
+                [store reorderActive:order];
+            me.orderDirty = NO;
+            if ([me persist] == nil) {
+                boot_log(@"Mod 管理：自动排序");
+                launcher_show_text(me, P17L(@"自动排序", @"Auto sort"), report);
+            }
+        });
+    });
 }
 
 - (void)resetTapped:(UIButton *)sender
