@@ -1194,10 +1194,15 @@ static const NSInteger P17SecOn = 0, P17SecOff = 1, P17SecMissing = 2, P17SecBad
 @property (nonatomic) BOOL sorting;              // 「调整顺序」中：拖动，不显示开关
 @property (nonatomic) BOOL sortingBusy;          // 自动排序在后台跑：按钮停住，页面不重扫
 @property (nonatomic) BOOL orderDirty;           // 拖动只改内存顺序；完成 / 离开页面时一次写盘
+@property (strong, nonatomic) UIView *dragSnapshot;
+@property (strong, nonatomic) NSIndexPath *dragSource;
+@property (nonatomic) CGFloat dragOffset;
 @property (strong, nonatomic) UILabel *headline, *detail;
 @property (strong, nonatomic) UIButton *sortButton, *editButton, *resetButton;
 - (void)refresh;
 - (void)setSorting:(BOOL)on;
+- (void)dragMods:(UILongPressGestureRecognizer *)gesture;
+- (BOOL)moveActiveRowFrom:(NSIndexPath *)from to:(NSIndexPath *)to;
 @end
 
 static __weak P17ModsPageVC *g_mods_live = nil;
@@ -1248,6 +1253,11 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 58;
     [self.tableView registerClass:P17ModCell.class forCellReuseIdentifier:@"mod"];
+    UILongPressGestureRecognizer *drag = [[UILongPressGestureRecognizer alloc]
+        initWithTarget:self action:@selector(dragMods:)];
+    drag.minimumPressDuration = 0.18;
+    drag.allowableMovement = 24;
+    [self.tableView addGestureRecognizer:drag];
     __weak P17ModsPageVC *ws = self;
     _sortButton = launcher_small_button(P17L(@"自动排序", @"Auto sort"), ^(UIButton *b) { [ws autoSortTapped:b]; });
     _editButton = launcher_small_button(P17L(@"调整顺序", @"Reorder"), ^(UIButton *b) { [ws setSorting:!ws.sorting]; });
@@ -1258,9 +1268,9 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
     _detail.numberOfLines = 0;
     UILabel *hint = launcher_label(11, UIFontWeightRegular, UIColor.tertiaryLabelColor);
     hint.numberOfLines = 0;
-    hint.text = P17L(@"开关立即写进 ModsConfig.xml。「自动排序」按 RimSort 社区规则库排：官方内容与 Harmony → 框架 → 其它 → 标了置底的；"
+    hint.text = P17L(@"长按已启用的 mod 行可以直接拖动排序。「自动排序」按 RimSort 社区规则库排：官方内容与 Harmony → 框架 → 其它 → 标了置底的；"
                       "规则互相矛盾时保持原来的先后，并在报告里说明。",
-                      @"Switches write to ModsConfig.xml immediately. Auto sort follows RimSort's community rules database: official content and Harmony → frameworks → everything else → bottom-marked mods; "
+                      @"Long-press an enabled mod row to drag it. Auto sort follows RimSort's community rules database: official content and Harmony → frameworks → everything else → bottom-marked mods; "
                       @"conflicting rules keep the current order and are explained in the report.");
     UIStackView *row = launcher_stack(@[_sortButton, _editButton, _resetButton], UILayoutConstraintAxisHorizontal, 8);
     row.distribution = UIStackViewDistributionFillEqually;
@@ -1294,6 +1304,12 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
 - (void)viewWillDisappear:(BOOL)animated
 {
     [super viewWillDisappear:animated];
+    if (self.dragSnapshot) {
+        [self.dragSnapshot removeFromSuperview];
+        self.dragSnapshot = nil;
+        self.dragSource = nil;
+        [self.tableView reloadData];
+    }
     if (self.sortingBusy)
         return;
     if (self.sorting && self.orderDirty)
@@ -1376,8 +1392,8 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
         self.detail.text = self.sortingBusy
             ? P17L(@"正在按规则排序……完成后再弹报告。", @"Sorting by the rules… the report opens when it finishes.")
             : self.sorting
-            ? P17L(@"按住右侧的 ≡ 拖动调整加载顺序（从上到下依次加载），完事点「完成」。",
-                   @"Hold the ≡ handle on the right and drag to set load order (loaded top to bottom), then tap Done.")
+            ? P17L(@"按住一行拖动调整加载顺序（从上到下依次加载），松手自动保存；完事点「完成」。",
+                   @"Hold a row and drag to set load order (loaded top to bottom); it saves when you release. Tap Done when finished.")
             : P17L(@"从上到下依次加载。点一行看详情；向左滑可以把 Mods/ 里的 mod 移到废纸篓。",
                    @"Mods load from top to bottom. Tap a row for details; swipe left to move a Mods/ mod to Trash.");
     }
@@ -1412,8 +1428,7 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
         [store ensureFresh];
         [store reorderActive:self.on];
         NSString *error = [store save];
-        self.sorting = NO;
-        [self.tableView setEditing:NO animated:YES];
+        _sorting = NO;
         P17Retitle(self.editButton, P17L(@"调整顺序", @"Reorder"));
         launcher_home_refresh();
         [self refresh];
@@ -1422,8 +1437,9 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
                            [NSString stringWithFormat:P17L(@"%@\n\nMod 列表没有改动生效。", @"%@\n\nThe mod list changes did not take effect."), error]);
         return;
     }
-    self.sorting = on;
-    [self.tableView setEditing:on animated:YES];
+    // This method overrides the sorting property's setter. Writing through self here would
+    // call setSorting: again; the .ips proved that recursion crashes the launcher.
+    _sorting = on;
     P17Retitle(self.editButton, on ? P17L(@"完成", @"Done") : P17L(@"调整顺序", @"Reorder"));
     [self refresh];
 }
@@ -1714,6 +1730,97 @@ static NSString *P17ModSubtitle(P17Mod *m, P17ModStore *store)
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:P17L(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (BOOL)moveActiveRowFrom:(NSIndexPath *)from to:(NSIndexPath *)to
+{
+    if (from.section != P17SecOn || to.section != P17SecOn ||
+        from.row >= (NSInteger)self.on.count || to.row >= (NSInteger)self.on.count ||
+        from.row == to.row || self.sortingBusy)
+        return NO;
+    NSMutableArray<P17Mod *> *order = [self.on mutableCopy];
+    P17Mod *mod = order[(NSUInteger)from.row];
+    [order removeObjectAtIndex:(NSUInteger)from.row];
+    [order insertObject:mod atIndex:(NSUInteger)to.row];
+    [P17ModStore.shared reorderActive:order];
+    self.on = order;
+    self.orderDirty = YES;
+    return YES;
+}
+
+// 直接长按 mod 行拖动；不再依赖 UITableView 编辑模式的手柄。
+- (void)dragMods:(UILongPressGestureRecognizer *)gesture
+{
+    if (self.sortingBusy)
+        return;
+    CGPoint location = [gesture locationInView:self.tableView];
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        NSIndexPath *path = [self.tableView indexPathForRowAtPoint:location];
+        if (!path || path.section != P17SecOn || path.row >= (NSInteger)self.on.count)
+            return;
+        P17ModCell *cell = (P17ModCell *)[self.tableView cellForRowAtIndexPath:path];
+        if (![cell isKindOfClass:P17ModCell.class])
+            return;
+        CGRect switchRect = [cell convertRect:cell.switcher.frame toView:self.tableView];
+        if (CGRectContainsPoint(switchRect, location))
+            return;
+        [self.view endEditing:YES];
+        self.dragSource = path;
+        self.dragOffset = location.y - cell.frame.origin.y;
+        UIView *snapshot = [cell snapshotViewAfterScreenUpdates:YES];
+        if (!snapshot)
+            return;
+        snapshot.frame = cell.frame;
+        snapshot.layer.cornerRadius = 12;
+        snapshot.layer.masksToBounds = YES;
+        snapshot.alpha = 0.94;
+        self.dragSnapshot = snapshot;
+        cell.hidden = YES;
+        [self.tableView addSubview:snapshot];
+        UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [haptic impactOccurred];
+        return;
+    }
+    if (gesture.state == UIGestureRecognizerStateChanged && self.dragSnapshot && self.dragSource) {
+        CGRect frame = self.dragSnapshot.frame;
+        frame.origin.y = location.y - self.dragOffset;
+        self.dragSnapshot.frame = frame;
+
+        NSIndexPath *target = [self.tableView indexPathForRowAtPoint:CGPointMake(
+            self.tableView.bounds.size.width / 2.0, location.y)];
+        if (!target)
+            return;
+        if (target.section != P17SecOn)
+            target = [NSIndexPath indexPathForItem:self.dragSource.row inSection:P17SecOn];
+        if (target.row >= (NSInteger)self.on.count)
+            target = [NSIndexPath indexPathForItem:(NSInteger)self.on.count - 1 inSection:P17SecOn];
+        if (target.row < 0)
+            return;
+        if (![self moveActiveRowFrom:self.dragSource to:target])
+            return;
+        NSIndexPath *old = self.dragSource;
+        self.dragSource = target;
+        [self.tableView reloadData];
+        UITableViewCell *moved = [self.tableView cellForRowAtIndexPath:target];
+        moved.hidden = YES;
+        CGRect targetFrame = [self.tableView rectForRowAtIndexPath:target];
+        CGRect snapshotFrame = self.dragSnapshot.frame;
+        snapshotFrame.origin.y = old.row < target.row ? targetFrame.origin.y + targetFrame.size.height - self.dragSnapshot.frame.size.height
+                                                      : targetFrame.origin.y;
+        self.dragSnapshot.frame = snapshotFrame;
+        return;
+    }
+    if ((gesture.state == UIGestureRecognizerStateEnded ||
+         gesture.state == UIGestureRecognizerStateCancelled ||
+         gesture.state == UIGestureRecognizerStateFailed) && self.dragSnapshot) {
+        [self.dragSnapshot removeFromSuperview];
+        self.dragSnapshot = nil;
+        self.dragSource = nil;
+        if (self.orderDirty)
+            [self persist];
+        else
+            [self.tableView reloadData];
+    }
 }
 
 - (void)autoSortTapped:(UIButton *)sender

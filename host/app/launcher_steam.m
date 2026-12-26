@@ -9,6 +9,8 @@
 #include <string.h>
 #include <math.h>
 
+static NSString *P17Str(id value);
+
 // ---- 桥 ----
 
 @interface P17Bridge : NSObject
@@ -17,11 +19,16 @@
 @property (nonatomic) BOOL closed;                    // 场景已转交引擎
 @property (nonatomic) BOOL autoStartSent;             // 有记住的登录时，第一次状态轮询自动连 Steam
 @property (nonatomic) BOOL subscriptionsSent;         // 登录成功后自动读一次订阅，不反复触发
+@property (atomic, strong) NSDictionary<NSString *, id> *lastStatus;
+@property (strong, nonatomic) NSTimer *statusTimer;
 @property (readonly, nonatomic) BOOL ready;
 // 请求 = params 加上 op，JSON 发过去；托管侧回 {"ok":true,…} 或 {"ok":false,"error":…}。
 // 完成后在主线程回调：reply 为 nil 时 error 说明原因。
 - (void)call:(NSString *)op params:(NSDictionary<NSString *, id> *)params
    completion:(void (^)(NSDictionary<NSString *, id> *reply, NSString *error))done;
+- (void)startStatusPolling;
+- (void)pollStatus;
+- (void)storeStatus:(NSDictionary<NSString *, id> *)reply error:(NSString *)error;
 @end
 
 @implementation P17Bridge
@@ -94,6 +101,47 @@
             self.inFlightCount--;
             done(answer, failure);
         });
+    });
+}
+
+// 首页打开时就开始查实况；这张卡不能只读 login 文件——那只说明凭据被记住了。
+- (void)startStatusPolling
+{
+    if (self.statusTimer)
+        return;
+    _statusTimer = [NSTimer timerWithTimeInterval:1.0 target:self selector:@selector(pollStatus)
+                                         userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:_statusTimer forMode:NSRunLoopCommonModes];
+    [self pollStatus];
+}
+
+- (void)pollStatus
+{
+    if (self.closed || !self.ready || self.inFlightCount > 0)
+        return;
+    __weak P17Bridge *ws = self;
+    [self call:@"status" params:nil completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
+        [ws storeStatus:reply error:error];
+    }];
+}
+
+// 存最近一次实况，并让“已记住的登录”自动上线。失败时不清 lastStatus：上一份在线状态还能给首页参考。
+- (void)storeStatus:(NSDictionary<NSString *, id> *)reply error:(NSString *)error
+{
+    (void)error;
+    if ([reply[@"ok"] boolValue])
+        _lastStatus = reply;
+    if ([P17Str(_lastStatus[@"state"]) isEqualToString:@"Off"] && [_lastStatus[@"remembered"] boolValue]
+        && !self.autoStartSent) {
+        self.autoStartSent = YES;
+        boot_log(@"Steam：首页发现记住的登录，自动连接");
+        __weak P17Bridge *ws = self;
+        [self call:@"start" params:nil completion:^(NSDictionary<NSString *, id> *startReply, NSString *startError) {
+            [ws storeStatus:startReply error:startError];
+        }];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        launcher_home_refresh();
     });
 }
 
@@ -625,6 +673,7 @@ static NSString *P17DefaultHint(void)
 
 - (void)applyStatus:(NSDictionary<NSString *, id> *)s
 {
+    P17Bridge.shared.lastStatus = s;
     self.state = P17Str(s[@"state"]);
     self.account = P17Str(s[@"account"]);
     self.message = P17Str(s[@"message"]);
@@ -1152,3 +1201,46 @@ static NSString *P17DefaultHint(void)
 }
 
 @end
+
+// ---- 首页用的 Steam 实况 ----
+
+NSString *launcher_steam_live_status(UIColor **colorOut)
+{
+    P17Bridge *bridge = P17Bridge.shared;
+    NSDictionary<NSString *, id> *status = bridge.lastStatus;
+    NSString *state = P17Str(status[@"state"]);
+    NSString *account = P17Str(status[@"account"]);
+    BOOL remembered = [status[@"remembered"] boolValue];
+    UIColor *color = UIColor.systemGreenColor;
+    NSString *text;
+    if (!bridge.ready) {
+        color = remembered ? port17_accent() : nil;
+        text = remembered ? P17L(@"已记住登录（引擎运行时未接上）", @"Sign-in remembered (engine runtime not connected)")
+                          : P17L(@"未登录", @"Signed out");
+    } else if ([state isEqualToString:@"Online"]) {
+        text = account.length ? [NSString stringWithFormat:P17L(@"已登录：%@", @"Signed in: %@"), account]
+                              : P17L(@"已登录", @"Signed in");
+    } else if ([state isEqualToString:@"Connecting"] || [state isEqualToString:@"Authenticating"]
+               || [state isEqualToString:@"LoggingOn"]) {
+        color = port17_accent();
+        text = P17L(@"正在连接 Steam……", @"Connecting to Steam…");
+    } else if ([state isEqualToString:@"NeedCode"] || [state isEqualToString:@"WaitingApproval"]) {
+        color = port17_accent();
+        text = P17L(@"需要 Steam App 确认", @"Steam App confirmation needed");
+    } else if ([state isEqualToString:@"SignedOut"]) {
+        color = nil;
+        text = P17L(@"未登录（去创意工坊页登录）", @"Signed out (sign in on the Workshop tab)");
+    } else {
+        color = remembered ? port17_accent() : nil;
+        text = remembered ? P17L(@"正在用记住的登录连接……", @"Connecting with the remembered sign-in…")
+                          : P17L(@"未登录", @"Signed out");
+    }
+    if (colorOut)
+        *colorOut = color;
+    return text;
+}
+
+void launcher_steam_start_background(void)
+{
+    [P17Bridge.shared startStatusPolling];
+}

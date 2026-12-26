@@ -133,12 +133,15 @@ return，不再进入 `OnUpdate` / 音频更新——主菜单是一张静态图
   `ModsConfig.xml.orig`，以后每次存上一版 `ModsConfig.xml.bak`。开关、拖动、自动排序、恢复默认都是即改即存。
   还没进过游戏（文件不在）时这一页只报「找到 N 个 mod，还没进过游戏」。0.4.80 起：开关和恢复默认仍是
   即改即存；拖动只在内存里调序，「完成」或离开页签时一次写盘；自动排序在后台线程算好顺序后回主线程保存。
+  0.4.81 起：手动排序是整行长按拖动，不依赖 UITableView 编辑模式的 `≡` 手柄；拖动跨行只改内存，松手一次写盘。
 - **自动排序**：与 `mobile/ModSort.cs`（游戏内 Mod 页「自动排序」的前缀）同源的拓扑排序——规则来自 mod 自带
   的 About.xml、依赖、社区规则库（RimSort 的 `ModRules.txt`：随包一份在 .app 根，游戏里下载更新的那份在
   `Config/ModRules.txt`，谁的表头时间新用谁）、内置（Harmony / Prepatcher 在核心前，官方内容按发售顺序）；
   层：官方 + Harmony / Prepatcher 及其「之后」的闭包 → 框架与规则标 `top` 的 → 其它 → 标 `bottom` 的及其
   「之前」的闭包；规则允许时按现在的先后取，成环时报出来、保持原序。**改一边要改另一边。**0.4.80 起规则
   计算在后台线程，排序运行时按钮停用、不重扫 Mods/；结果回主线程写 `ModsConfig.xml`，再弹报告。
+  **0.4.81 修正**：`setSorting:` 覆盖了 `sorting` 属性 setter，函数内写 `self.sorting` 会无限递归（0.4.80 的
+  `.ips` 已证实）；属性写入必须直写 `_sorting`。
 - **删除**：Mods/ 里的 mod 向左滑或点详情里的「移到废纸篓」→ 文件夹挪到 `Documents/mods-trash/<时间戳>-<目录名>`
   （文件 app 里看得到，想恢复就挪回），并从启用列表里去掉。官方内容不能删。
 - **没做的**：缺失依赖只提示（详情里 ✓ / ✗，列表里「缺依赖：…」），不替玩家找下载；不读 `LoadFolders.xml`。
@@ -158,6 +161,8 @@ Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downlo
   应答回主线程；同一时刻只有一个请求在跑，跑着的时候不轮询。轮询 0.6 秒一轮，`status` 与 `items` 交替。
   0.4.80 起：第一次 `status` 看到「已记住登录」就自动发 `start`；在线后自动发一次 `subscriptions`。订阅、
   已装检查和搜索结果的详情读取在托管侧起后台任务，`items` 轮询继续看进度，不再让桥调用等到读完。
+  0.4.81 起：首页容器出现也会启动 1 秒 `status` 轮询，最近一次实况供首页卡使用；有记住的登录时首页就自动连接，
+  不是等到创意工坊页才连。
 - 转交之前 `launcher_bridge_prepare_handover`：发 `close`——托管侧撤回语言覆盖、断开 Steam（记住的登录留着），
   然后 `glfwIosLauncherClose()`；有下载正在写 `Mods/` 时托管侧留着会话、回 `busy`，这时「启动游戏」说明原因
   不启动。
@@ -196,17 +201,18 @@ Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downlo
 | JIT（本次启动） | `jit_arena` 状态（`main()` 开头拿竞技场时写）+ `port17_jit26_cs_debugged()` 实时 | `granted` 绿点；`skipped（无调试器 / 诊断保持 / 游戏不在）` 说明本次进不了引擎。等待态加一行「引擎已就位，等「启动游戏」」。`jit_effective`（JIT 是否真生效）挪到「上次引擎会话」 |
 | 游戏文件 | `port17_find_game` + `port17-setup.v13.stamp` + `setup_last` | 就位 / 已改写 / 未改写 / 不在 |
 | Mod（已启用） | `ModsConfig.xml` 的 `<activeMods>` + `Data/*`、`Mods/*` 的 `About/About.xml`（0.4.76 起由 Mod 页的 `P17ModStore` 供数，只在 `Mods/` 或 `ModsConfig.xml` 动过、工坊装过东西时重扫） | 已启用数（含官方内容）、未启用数、启用了却没目录的数（`ludeon.*` 不算）；`mods_last` 的「上次加载 N」作对照 |
-| Steam | `Library/Application Support/Port17/steam/login`（账号一行、refresh token 一行） | 只报「已记住登录：账号」；在不在线是创意工坊页连上之后才知道的事 |
+| Steam | `P17Bridge.lastStatus`（后台 `status` 轮询）；`steam/login` 只在未接桥时提示“已记住” | 报当前实况：正在连接 / 需 Steam App 确认 / 已登录：账号 / 未登录；不把记住的凭据当作在线 |
 | 上次引擎会话 | `session_last`（退而 `coreclr_last`）+ `jit_effective` | 同 0.4.72 |
 | LC 一键 JIT | `lc_jit` | 同 0.4.72 |
 
-## 真机裁决清单（0.4.76 + 0.4.77 + 0.4.78；0.4.80 补排序 / 自动登录）
+## 真机裁决清单（0.4.76 + 0.4.77 + 0.4.78；0.4.81 补整行拖动 / 首页实况 / setSorting 递归）
 
 0. 启动器仍是第一屏，页签四个（启动 / Mod / 创意工坊 / 工具），没有三角形 / 探针 / 键盘 / 音频 / 库；
    「启动游戏」照 0.4.75 转交。
 1. **Mod 页**：开关与游戏内 Mods 页一致（已启用 / 未启用的数对得上）；拨一个开关 → 切到启动页再回来还在，
    文件 app 里 `Config/ModsConfig.xml` 跟着变（旁边多出 `.orig` / `.bak`）；「调整顺序」能拖，「完成」后顺序
-   保持；拖动过程中界面不卡、不逐次写盘；「自动排序」先显示进行中、不出主线程长卡顿，出报告（先在报告里看
+   保持；0.4.81 是长按 mod 行出拖影、整行拖动，不出现也不要求右侧 `≡` 手柄；拖动过程中界面不卡、不逐次写盘；
+   「自动排序」先显示进行中、不出主线程长卡顿，出报告（先在报告里看
    「调整了 N 个」，再回游戏内 Mods 页看顺序）；「恢复默认」只剩核心与
    官方；点一行出详情；向左滑把一个 mod 移到废纸篓后它从列表消失、`Documents/mods-trash/` 里出现。
    进游戏后 Mods 页的顺序、启用与启动器里设的一致。
@@ -218,7 +224,7 @@ Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downlo
    60 秒内不出现看门狗 abort。
 4. 搜索：输入关键词 → 结果带预览图、订阅数、状态；点一条 → 「下载列表」里出现并打勾，「下载 / 更新选中（1）」
    可点 → 进度 → 报告 → Mod 页「未启用」里出现这个 mod；「我的订阅」「检查更新」能列出东西。
-   0.4.80：已有 `steam/login` 时，切到创意工坊页应先看到「已记住登录」，随后自动变在线并加载订阅；日志有
+   0.4.80 / 0.4.81：已有 `steam/login` 时，启动页先显示“正在连接”，随后变“已登录：账号”并加载订阅；日志有
    `发现记住的登录，自动连接 Steam` → Session 的 `connected` / `signing in with the remembered sign-in` /
    `signed in` → `创意工坊：读取我的订阅` → `subscriptions page ...`。
 5. 下载收工后点「启动游戏」：`启动器桥：托管侧已收尾，桥关闭` → 正常进游戏；游戏内创意工坊窗口接着是登录态。

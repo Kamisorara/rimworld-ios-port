@@ -33,6 +33,7 @@
 {
     [super viewDidLoad];
     boot_log(@"viewDidLoad（启动器）");
+    launcher_steam_start_background();
     launcher_sync_stikdebug_scripts(); // 随包 StikDebug 脚本 → Documents/stikdebug/
     self.view.backgroundColor = UIColor.blackColor;
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -176,6 +177,7 @@
 {
     [super viewDidAppear:animated];
     boot_log(@"viewDidAppear（启动器）");
+    launcher_steam_start_background();
 }
 
 - (void)tabChanged
@@ -488,12 +490,11 @@ UIViewController *launcher_make_home_page(LauncherVC *root)
     UIColor *modsColor = !game ? nil : missing ? port17_accent() : active > 0 ? UIColor.systemGreenColor : nil;
     [self setDot:self.cardDots[2] value:self.cardValues[2] color:modsColor text:modsText];
 
-    // 4 Steam：记住的登录（账号名）；在不在线是创意工坊页连上之后才知道的事
-    NSString *account = launcher_steam_account();
+    // 4 Steam：实况状态。记住的凭据只是“可以用”，不等于这次已经登录。
+    UIColor *steamColor = nil;
+    NSString *steamText = launcher_steam_live_status(&steamColor);
     [self setDot:self.cardDots[3] value:self.cardValues[3]
-           color:account ? UIColor.systemGreenColor : nil
-            text:account ? [NSString stringWithFormat:P17L(@"已记住登录：%@", @"Sign-in remembered: %@"), account]
-                         : P17L(@"未登录（「创意工坊」页扫码登录）", @"Signed out (scan on the Workshop tab)")];
+           color:steamColor text:steamText];
 
     // 5 上次引擎会话：session_last（退而 coreclr_last）+ 上次 JIT 生效模式
     NSString *session = port17_status_get(h, "session_last", v, sizeof v) ? @(v) : nil;
