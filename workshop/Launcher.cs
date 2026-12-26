@@ -162,6 +162,9 @@ namespace PortWorkshop
 					Downloads.GameVersion = VersionFrom(Path.Combine(AppContext.BaseDirectory, "Version.txt"));
 				}
 				WorkshopLog.Write("launcher: mods folder " + Downloads.ModsFolder + ", game version " + Downloads.GameVersion);
+				var assembly = typeof(Launcher).Assembly;
+				WorkshopLog.Write("launcher: PortWorkshop " + assembly.ManifestModule.ModuleVersionId +
+					" at " + assembly.Location);
 			}
 			catch (Exception e)
 			{

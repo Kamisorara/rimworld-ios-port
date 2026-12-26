@@ -10,6 +10,8 @@
 #include <math.h>
 
 static NSString *P17Str(id value);
+static NSString *P17ASCIIEscape(NSString *text);
+static void P17SaveInvalidReply(NSString *op, NSString *text, NSError *error);
 
 // ---- 桥 ----
 
@@ -90,14 +92,25 @@ static NSString *P17Str(id value);
         else if (!text)
             failure = P17L(@"托管侧没有回复", @"The managed side did not reply");
         else {
-            id object = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+            NSError *parseError = nil;
+            id object = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:&parseError];
             if ([object isKindOfClass:NSDictionary.class])
                 parsed = object;
-            else
-                failure = text.length > 240
-                    ? [NSString stringWithFormat:P17L(@"回复不是有效 JSON（%lu 字节）：", @"The reply is not valid JSON (%lu bytes): "),
-                       (unsigned long)text.length]
-                    : text;
+            else {
+                // The managed replies are already ASCII JSON, but an old or foreign assembly can still hand back
+                // raw titles. Escape and parse once more before giving up; keep the original for the next log.
+                NSData *ascii = [P17ASCIIEscape(text) dataUsingEncoding:NSUTF8StringEncoding];
+                object = [NSJSONSerialization JSONObjectWithData:ascii options:0 error:nil];
+                if ([object isKindOfClass:NSDictionary.class])
+                    parsed = object;
+                else {
+                    P17SaveInvalidReply(op, text, parseError);
+                    failure = text.length > 240
+                        ? [NSString stringWithFormat:P17L(@"回复不是有效 JSON（%lu 字节）：", @"The reply is not valid JSON (%lu bytes): "),
+                           (unsigned long)text.length]
+                        : text;
+                }
+            }
         }
         NSDictionary *answer = parsed;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -190,6 +203,45 @@ static NSString *P17Str(id value)
     if ([value isKindOfClass:NSString.class])
         return value;
     return value ? [value description] : @"";
+}
+
+static NSString *P17ASCIIEscape(NSString *text)
+{
+    NSMutableString *escaped = [NSMutableString stringWithCapacity:text.length];
+    for (NSUInteger at = 0; at < text.length; at++) {
+        unichar c = [text characterAtIndex:at];
+        if (c == '"' || c == '\\')
+            [escaped appendFormat:@"\\%C", c];
+        else if (c < 0x20)
+            [escaped appendFormat:@"\\u%04x", c];
+        else if (c <= 0x7e)
+            [escaped appendFormat:@"%C", c];
+        else if (c >= 0xd800 && c <= 0xdbff && at + 1 < text.length)
+        {
+            unichar next = [text characterAtIndex:at + 1];
+            if (next >= 0xdc00 && next <= 0xdfff) {
+                [escaped appendFormat:@"\\u%04x\\u%04x", c, next];
+                at++;
+            }
+            else
+                [escaped appendString:@"\\uFFFD"];
+        }
+        else if (c >= 0xd800 && c <= 0xdfff)
+            [escaped appendString:@"\\uFFFD"];
+        else
+            [escaped appendFormat:@"\\u%04x", c];
+    }
+    return escaped;
+}
+
+static void P17SaveInvalidReply(NSString *op, NSString *text, NSError *error)
+{
+    NSString *docs = port17_docs_dir();
+    if (text.length)
+        [text writeToFile:[docs stringByAppendingPathComponent:@"port17-bridge-invalid.json"]
+               atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    boot_log([NSString stringWithFormat:@"桥：%@ 回复不是 JSON（%lu 字节，%@）；原文存 port17-bridge-invalid.json",
+              op, (unsigned long)text.length, error.localizedDescription ?: @"unknown"]);
 }
 
 static NSString *P17Size(long long bytes)
@@ -1450,8 +1502,13 @@ static NSString *P17DefaultHint(void)
         if (error || ![reply[@"ok"] boolValue]) {
             self.localNote = [NSString stringWithFormat:P17L(@"没读到订阅：%@（要先登录 Steam）", @"Could not read subscriptions: %@ (sign in to Steam first)"),
                              error ?: P17Str(reply[@"error"])];
-            if (automatic)
-                P17Bridge.shared.subscriptionsSent = NO;
+            if (automatic) {
+                // A transient list failure used to restart itself every poll. Steam is demonstrably usable here;
+                // show the public list once instead and leave retries to the explicit button.
+                P17Bridge.shared.subscriptionsSent = YES;
+                if (!self.searchRequest)
+                    [self searchTapped:nil page:1 append:NO];
+            }
             [self showStatus];
             return;
         }

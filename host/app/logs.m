@@ -40,7 +40,8 @@ int port17_logs_rotate(void)
         NSMutableArray<NSString *> *moved = [NSMutableArray array];
         // 宿主这边的零散日志（文件名与各写入点一致：main.m / engine.c / status.c / launcher.m）。
         move_into(@[@"port17-ui.log", @"hello.log", @"engine-trace.log", @"coreclr-stderr.log",
-                    @"port17-status.txt", @"port17-workshop.log"], docs, prev, moved);
+                    @"port17-status.txt", @"port17-workshop.log", @"port17-bridge-invalid.json"],
+                  docs, prev, moved);
         // 托管那边的目录（mobile/Recorder.cs 的 logs/record.txt 与它的 record-1/2.txt 备份）。
         NSString *logsDir = [docs stringByAppendingPathComponent:@"logs"];
         if ([fm fileExistsAtPath:logsDir] &&

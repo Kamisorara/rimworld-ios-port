@@ -385,6 +385,10 @@ UIViewController *launcher_make_tools_page(LauncherVC *root)
                 [home stringByAppendingPathComponent:@"Documents/port17-workshop.log"]];
             if ([NSFileManager.defaultManager fileExistsAtPath:workshopURL.path])
                 [items addObject:workshopURL];
+            NSURL *invalidReplyURL = [NSURL fileURLWithPath:
+                [home stringByAppendingPathComponent:@"Documents/port17-bridge-invalid.json"]];
+            if ([NSFileManager.defaultManager fileExistsAtPath:invalidReplyURL.path])
+                [items addObject:invalidReplyURL];
             if (items.count == 0) {
                 boot_log(@"导出：日志和 AppData 都不在——没有可导出的");
                 return;

@@ -45,6 +45,7 @@ Documents/
   engine-trace.log         ← 引擎硬打点
   port17-status.txt        ← 引擎状态卡片（jit_arena 等）
   port17-workshop.log      ← 创意工坊流水（0.4.43 起）：开窗、登录方式、下载与安装耗时；不写账号名和 token
+  port17-bridge-invalid.json ← 0.4.85 起：启动器桥收到的最后一份无法解析的 JSON 原文（诊断用）
 ```
 
 zip 安装语义：`Documents/game` 已有而新 zip 又到 = **换新版**（旧 game 轮换出局：装好即删，

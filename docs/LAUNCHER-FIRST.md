@@ -167,6 +167,9 @@ Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downlo
   Steam 登录态和下载进度也照常推进。
   0.4.84 起：工坊表固定「结果 + 下载列表」两个 section，未搜索时也能看下载列表；结果结构变化只 `reloadData`，
   避免 UIKit 对 1→2 section 的无效更新。托管 JSON 会转义全部非 ASCII 并替换坏代理项，严格 JSON 不会再整批拒收。
+  0.4.85 起：桥收到仍解析不了的回复会先做一次 ASCII JSON 降级解析；再失败就把原文留在
+  `Documents/port17-bridge-invalid.json`，日志里记长度与解析错误。自动订阅失败不循环重试，而是先用空搜索
+  列出订阅最多的 mod；工坊日志也记录实际载入的 PortWorkshop MVID / location，防止旧程序集混入时靠猜。
   0.4.81 起：首页容器出现也会启动 1 秒 `status` 轮询，最近一次实况供首页卡使用；有记住的登录时首页就自动连接，
   不是等到创意工坊页才连。
 - 转交之前 `launcher_bridge_prepare_handover`：发 `close`——托管侧撤回语言覆盖、断开 Steam（记住的登录留着），
