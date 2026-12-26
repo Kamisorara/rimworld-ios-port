@@ -688,6 +688,7 @@ internal static class StartupHook
 			// The chip's name and the native heap figures, which the engine's Linux code reads from places Android has not.
 			PortHooks.HardwareInfo.Start(new HarmonyLib.Harmony("port17.hardwareinfo"));
 		}
+		PortHooks.FieldInjectionEmulation.Start(new HarmonyLib.Harmony("port17.fieldinjection"));
 		PortHooks.LoadRecovery.Start();
 		// ICU as on the PC unless the host found the system's unusable (host.c system_icu) or runtime.properties says otherwise.
 		bool invariant = AppContext.TryGetSwitch("System.Globalization.Invariant", out bool on) && on;

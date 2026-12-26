@@ -103,7 +103,7 @@ internal sealed class InMemoryResolver : DefaultAssemblyResolver
 internal static class ModPrep
 {
 	/// <summary>Bumped whenever what is done to an assembly changes; part of the stamp, so prepared mods are done again.</summary>
-	public const int RulesVersion = 15;
+	public const int RulesVersion = 16;
 
 	public const string StampName = ".port17-prepared";
 
@@ -689,7 +689,982 @@ internal static class ModPrep
 		edits += ReadBackslashesAsSeparators(module, label, log);
 		edits += AdaptChangedSignatures(module, label, log);
 		edits += BridgeChangedOverrides(module, label, log);
+		edits += EmulateInjectedFields(module, label, log);
 		return edits + PrepareEmbeddedAssemblies(module, resolver, label, result, log);
+	}
+
+	/// <summary>
+	/// RimWorld 1.7's Waylith.Injection and RimWorldWaylith.PrepatcherCompat let mods inject instance fields onto
+	/// game classes using [Waylith.Injection.InjectedField] (on static methods or C# 14 extension properties) and
+	/// [Prepatcher.PrepatcherField] (with optional [DefaultValue], [ValueInitializer], [InjectComponent]). That relies
+	/// on Ludeon's WaylithClr.FieldInjection to grow GC object layouts and replace extern/stub accessor bodies at run
+	/// time; without it, calling a static extern accessor (such as VEF's PawnScaling.ScalingDataField) throws
+	/// BadImageFormatException and breaks map loading. Here each such accessor is rewritten in IL to back the field
+	/// with a PortHooks.InjectedFieldSlot&lt;TTarget, TField&gt; (ConditionalWeakTable), and hooks/FieldInjection.cs
+	/// wires [InjectComponent] sites and suppresses Waylith's startup error. v16.
+	/// </summary>
+	private static int EmulateInjectedFields(ModuleDefinition module, string label, Action<string> log)
+	{
+		bool mentionsInjection = module.GetTypeReferences().Any(t =>
+				t.FullName == "Waylith.Injection.InjectedFieldAttribute" || t.FullName == "Prepatcher.PrepatcherFieldAttribute")
+			|| module.GetTypes().Any(t =>
+				t.FullName == "Waylith.Injection.InjectedFieldAttribute" || t.FullName == "Prepatcher.PrepatcherFieldAttribute");
+		if (!mentionsInjection)
+		{
+			return 0;
+		}
+		var rewritten = new List<string>();
+		AssemblyNameReference portHooks = null;
+		foreach (TypeDefinition type in module.GetTypes().ToArray())
+		{
+			if (!type.IsAbstract || !type.IsSealed)
+			{
+				continue;
+			}
+			// 1. Static methods with [Waylith.Injection.InjectedField] or [Prepatcher.PrepatcherField].
+			foreach (MethodDefinition method in type.Methods.ToArray())
+			{
+				if (!method.IsStatic)
+				{
+					continue;
+				}
+				CustomAttribute injAttr = FindCustomAttribute(method, "Waylith.Injection.InjectedFieldAttribute");
+				CustomAttribute prepAttr = FindCustomAttribute(method, "Prepatcher.PrepatcherFieldAttribute");
+				if (injAttr == null && prepAttr == null)
+				{
+					continue;
+				}
+				if (FindCustomAttribute(method, "PortHooks.PortInjectedFieldAttribute") != null)
+				{
+					continue;
+				}
+				if (!IsInjectedBodyReplaceable(method) || method.Parameters.Count != 1 || method.ReturnType.MetadataType == MetadataType.Void)
+				{
+					continue;
+				}
+				bool injectComp = prepAttr != null && FindCustomAttribute(method, "Prepatcher.InjectComponentAttribute") != null;
+				object defaultVal = null;
+				string initializerName = null;
+				if (prepAttr != null)
+				{
+					CustomAttribute defAttr = FindCustomAttribute(method, "Prepatcher.DefaultValueAttribute");
+					if (defAttr != null && defAttr.ConstructorArguments.Count == 1)
+					{
+						defaultVal = UnwrapAttributeValue(defAttr.ConstructorArguments[0].Value);
+					}
+					CustomAttribute initAttr = FindCustomAttribute(method, "Prepatcher.ValueInitializerAttribute");
+					if (initAttr != null && initAttr.ConstructorArguments.Count == 1)
+					{
+						initializerName = UnwrapAttributeValue(initAttr.ConstructorArguments[0].Value) as string;
+					}
+				}
+				if (injAttr != null)
+				{
+					if (defaultVal == null)
+					{
+						defaultVal = GetNamedAttributeProperty(injAttr, "Default");
+					}
+					if (initializerName == null)
+					{
+						initializerName = GetNamedAttributeProperty(injAttr, "Initializer") as string;
+					}
+				}
+				if (EmitEmulatedInjectedField(module, ref portHooks, type, method, null, defaultVal, initializerName, injectComp))
+				{
+					rewritten.Add(type.Name + "." + method.Name);
+				}
+			}
+
+			// 2. C# 14 extension properties on nested sealed [Extension] marker types with [Waylith.Injection.InjectedField].
+			foreach (TypeDefinition marker in type.NestedTypes.ToArray())
+			{
+				if (!marker.IsSealed || FindCustomAttribute(marker, "System.Runtime.CompilerServices.ExtensionAttribute") == null)
+				{
+					continue;
+				}
+				foreach (PropertyDefinition prop in marker.Properties)
+				{
+					CustomAttribute injAttr = FindCustomAttribute(prop, "Waylith.Injection.InjectedFieldAttribute");
+					if (injAttr == null)
+					{
+						continue;
+					}
+					MethodDefinition skelGet = prop.GetMethod;
+					MethodDefinition skelSet = prop.SetMethod;
+					if (skelGet == null || skelGet.IsStatic)
+					{
+						continue;
+					}
+					TypeReference receiver = FindExtensionPropertyReceiver(marker, prop);
+					if (receiver == null)
+					{
+						continue;
+					}
+					MethodDefinition implGet = FindExtensionPropertyImpl(type, skelGet, receiver, marker);
+					MethodDefinition implSet = skelSet != null ? FindExtensionPropertyImpl(type, skelSet, receiver, marker) : null;
+					if (implGet == null || (skelSet != null && implSet == null))
+					{
+						continue;
+					}
+					if (FindCustomAttribute(implGet, "PortHooks.PortInjectedFieldAttribute") != null)
+					{
+						continue;
+					}
+					if (!IsInjectedBodyReplaceable(implGet) || (implSet != null && !IsInjectedBodyReplaceable(implSet)))
+					{
+						continue;
+					}
+					object defaultVal = GetNamedAttributeProperty(injAttr, "Default");
+					string initializerName = GetNamedAttributeProperty(injAttr, "Initializer") as string;
+					if (EmitEmulatedInjectedField(module, ref portHooks, type, implGet, implSet, defaultVal, initializerName, false))
+					{
+						rewritten.Add(type.Name + "." + prop.Name);
+					}
+				}
+			}
+		}
+		if (rewritten.Count > 0)
+		{
+			log(label + ": " + rewritten.Count + " injected field(s) emulated via ConditionalWeakTable: " + string.Join(", ", rewritten.Take(6)) + (rewritten.Count > 6 ? ", ..." : ""));
+		}
+		return rewritten.Count;
+	}
+
+	private static CustomAttribute FindCustomAttribute(ICustomAttributeProvider provider, string fullName)
+	{
+		if (provider == null || !provider.HasCustomAttributes)
+		{
+			return null;
+		}
+		foreach (CustomAttribute attr in provider.CustomAttributes)
+		{
+			if (attr.AttributeType != null && attr.AttributeType.FullName == fullName)
+			{
+				return attr;
+			}
+		}
+		return null;
+	}
+
+	private static object UnwrapAttributeValue(object value)
+	{
+		while (value is CustomAttributeArgument nested)
+		{
+			value = nested.Value;
+		}
+		return value;
+	}
+
+	private static object GetNamedAttributeProperty(CustomAttribute attr, string propertyName)
+	{
+		if (attr == null || !attr.HasProperties)
+		{
+			return null;
+		}
+		foreach (CustomAttributeNamedArgument prop in attr.Properties)
+		{
+			if (prop.Name == propertyName)
+			{
+				return UnwrapAttributeValue(prop.Argument.Value);
+			}
+		}
+		return null;
+	}
+
+	private static bool IsInjectedBodyReplaceable(MethodDefinition method)
+	{
+		// Matches Waylith.Injection.InjectionProcessor.IsBodyReplaceable: no InternalCall/Native/Runtime/PInvoke, not abstract.
+		return !method.IsAbstract && !method.IsPInvokeImpl && ((int)method.ImplAttributes & 0x1003) == 0;
+	}
+
+	private static TypeReference FindExtensionPropertyReceiver(TypeDefinition marker, PropertyDefinition prop)
+	{
+		string groupName = null;
+		foreach (ICustomAttributeProvider member in new ICustomAttributeProvider[] { prop, prop.GetMethod, prop.SetMethod })
+		{
+			CustomAttribute markerAttr = FindCustomAttribute(member, "System.Runtime.CompilerServices.ExtensionMarkerAttribute");
+			if (markerAttr != null && markerAttr.ConstructorArguments.Count == 1)
+			{
+				groupName = UnwrapAttributeValue(markerAttr.ConstructorArguments[0].Value) as string;
+				if (groupName != null)
+				{
+					break;
+				}
+			}
+		}
+		foreach (TypeDefinition nested in marker.NestedTypes)
+		{
+			if (groupName != null && nested.Name != groupName)
+			{
+				continue;
+			}
+			MethodDefinition extMethod = nested.Methods.FirstOrDefault(m => m.Name == "<Extension>$" && m.Parameters.Count == 1);
+			if (extMethod != null)
+			{
+				return SubstituteGenericParams(extMethod.Parameters[0].ParameterType, nested.GenericParameters, marker.GenericParameters);
+			}
+		}
+		return null;
+	}
+
+	private static MethodDefinition FindExtensionPropertyImpl(TypeDefinition enclosing, MethodDefinition skeleton, TypeReference receiver, TypeDefinition marker)
+	{
+		int genericCount = marker.GenericParameters.Count;
+		foreach (MethodDefinition candidate in enclosing.Methods)
+		{
+			if (!candidate.IsStatic || candidate.Name != skeleton.Name || candidate.GenericParameters.Count != genericCount
+				|| candidate.Parameters.Count != skeleton.Parameters.Count + 1)
+			{
+				continue;
+			}
+			TypeReference expectedReceiver = SubstituteGenericParams(receiver, marker.GenericParameters, candidate.GenericParameters);
+			TypeReference expectedReturn = SubstituteGenericParams(skeleton.ReturnType, marker.GenericParameters, candidate.GenericParameters);
+			if (!SameTypeRef(candidate.Parameters[0].ParameterType, expectedReceiver) || !SameTypeRef(candidate.ReturnType, expectedReturn))
+			{
+				continue;
+			}
+			bool match = true;
+			for (int i = 0; i < skeleton.Parameters.Count; i++)
+			{
+				TypeReference expectedParam = SubstituteGenericParams(skeleton.Parameters[i].ParameterType, marker.GenericParameters, candidate.GenericParameters);
+				if (!SameTypeRef(candidate.Parameters[i + 1].ParameterType, expectedParam))
+				{
+					match = false;
+					break;
+				}
+			}
+			if (match)
+			{
+				return candidate;
+			}
+		}
+		return null;
+	}
+
+	private static TypeReference SubstituteGenericParams(TypeReference type, Mono.Collections.Generic.Collection<GenericParameter> from, Mono.Collections.Generic.Collection<GenericParameter> to)
+	{
+		if (from == null || from.Count == 0 || to == null || to.Count != from.Count)
+		{
+			return type;
+		}
+		if (type is GenericParameter gp)
+		{
+			for (int i = 0; i < from.Count; i++)
+			{
+				if (gp == from[i] || (gp.Position == from[i].Position && gp.Type == from[i].Type && gp.Owner == from[i].Owner))
+				{
+					return to[i];
+				}
+			}
+			return type;
+		}
+		if (type is ByReferenceType br)
+		{
+			TypeReference elem = SubstituteGenericParams(br.ElementType, from, to);
+			return elem == br.ElementType ? type : new ByReferenceType(elem);
+		}
+		if (type is PointerType ptr)
+		{
+			TypeReference elem = SubstituteGenericParams(ptr.ElementType, from, to);
+			return elem == ptr.ElementType ? type : new PointerType(elem);
+		}
+		if (type is ArrayType arr)
+		{
+			TypeReference elem = SubstituteGenericParams(arr.ElementType, from, to);
+			if (elem == arr.ElementType)
+			{
+				return type;
+			}
+			var copy = new ArrayType(elem);
+			if (arr.Rank > 1)
+			{
+				copy.Dimensions.Clear();
+				foreach (ArrayDimension dim in arr.Dimensions)
+				{
+					copy.Dimensions.Add(dim);
+				}
+			}
+			return copy;
+		}
+		if (type is GenericInstanceType git)
+		{
+			bool changed = false;
+			var args = new TypeReference[git.GenericArguments.Count];
+			for (int i = 0; i < args.Length; i++)
+			{
+				args[i] = SubstituteGenericParams(git.GenericArguments[i], from, to);
+				if (args[i] != git.GenericArguments[i])
+				{
+					changed = true;
+				}
+			}
+			if (!changed)
+			{
+				return type;
+			}
+			var copy = new GenericInstanceType(git.ElementType);
+			foreach (TypeReference a in args)
+			{
+				copy.GenericArguments.Add(a);
+			}
+			return copy;
+		}
+		if (type is OptionalModifierType opt)
+		{
+			TypeReference elem = SubstituteGenericParams(opt.ElementType, from, to);
+			TypeReference mod = SubstituteGenericParams(opt.ModifierType, from, to);
+			return elem == opt.ElementType && mod == opt.ModifierType ? type : new OptionalModifierType(mod, elem);
+		}
+		if (type is RequiredModifierType req)
+		{
+			TypeReference elem = SubstituteGenericParams(req.ElementType, from, to);
+			TypeReference mod = SubstituteGenericParams(req.ModifierType, from, to);
+			return elem == req.ElementType && mod == req.ModifierType ? type : new RequiredModifierType(mod, elem);
+		}
+		return type;
+	}
+
+	private static bool SameTypeRef(TypeReference a, TypeReference b)
+	{
+		if (ReferenceEquals(a, b))
+		{
+			return true;
+		}
+		if (a == null || b == null)
+		{
+			return false;
+		}
+		if (a is GenericParameter ga && b is GenericParameter gb)
+		{
+			return ga.Position == gb.Position && ga.Type == gb.Type;
+		}
+		if (a is ByReferenceType ba && b is ByReferenceType bb)
+		{
+			return SameTypeRef(ba.ElementType, bb.ElementType);
+		}
+		if (a is ArrayType aa && b is ArrayType ab)
+		{
+			return aa.Rank == ab.Rank && SameTypeRef(aa.ElementType, ab.ElementType);
+		}
+		if (a is PointerType pa && b is PointerType pb)
+		{
+			return SameTypeRef(pa.ElementType, pb.ElementType);
+		}
+		if (a is GenericInstanceType gia && b is GenericInstanceType gib)
+		{
+			if (!SameTypeRef(gia.ElementType, gib.ElementType) || gia.GenericArguments.Count != gib.GenericArguments.Count)
+			{
+				return false;
+			}
+			for (int i = 0; i < gia.GenericArguments.Count; i++)
+			{
+				if (!SameTypeRef(gia.GenericArguments[i], gib.GenericArguments[i]))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		return a.FullName == b.FullName;
+	}
+
+	private static bool IsAssignableTypeRef(TypeReference destination, TypeReference source)
+	{
+		if (SameTypeRef(destination, source) || destination.FullName == "System.Object")
+		{
+			return true;
+		}
+		TypeDefinition srcDef = TryResolve(source);
+		TypeDefinition dstDef = TryResolve(destination);
+		if (srcDef == null)
+		{
+			return false;
+		}
+		bool wantInterface = dstDef != null && dstDef.IsInterface;
+		TypeDefinition cur = srcDef;
+		for (int depth = 0; cur != null && depth < 24; depth++)
+		{
+			if (cur.FullName == destination.FullName)
+			{
+				return true;
+			}
+			if (wantInterface)
+			{
+				foreach (InterfaceImplementation iface in cur.Interfaces)
+				{
+					if (iface.InterfaceType.FullName == destination.FullName)
+					{
+						return true;
+					}
+				}
+			}
+			cur = cur.BaseType != null ? TryResolve(cur.BaseType) : null;
+		}
+		return false;
+	}
+
+	private static bool EmitEmulatedInjectedField(
+		ModuleDefinition module,
+		ref AssemblyNameReference portHooks,
+		TypeDefinition declaringType,
+		MethodDefinition getter,
+		MethodDefinition setter,
+		object defaultVal,
+		string initializerName,
+		bool injectComponent)
+	{
+		TypeReference rawTarget = getter.Parameters[0].ParameterType;
+		bool getterTargetByRef = rawTarget is ByReferenceType;
+		TypeReference targetType = getterTargetByRef ? ((ByReferenceType)rawTarget).ElementType : rawTarget;
+		bool returnByRef = getter.ReturnType is ByReferenceType;
+		TypeReference fieldType = returnByRef ? ((ByReferenceType)getter.ReturnType).ElementType : getter.ReturnType;
+
+		// Validate target & field types as Waylith.Injection.InjectionProcessor.Validate does.
+		if (targetType.IsValueType || targetType.IsArray || targetType.IsPointer || targetType.IsByReference || targetType.IsGenericParameter)
+		{
+			return false;
+		}
+		TypeDefinition targetDef = TryResolve(targetType);
+		if (targetDef != null && (targetDef.IsInterface || targetDef.IsValueType))
+		{
+			return false;
+		}
+		if (fieldType.IsByReference || fieldType.IsPointer)
+		{
+			return false;
+		}
+		TypeDefinition fieldDef = TryResolve(fieldType);
+		if (fieldDef != null && FindCustomAttribute(fieldDef, "System.Runtime.CompilerServices.IsByRefLikeAttribute") != null)
+		{
+			return false;
+		}
+		bool isGeneric = getter.HasGenericParameters;
+		if (targetType is GenericInstanceType gitTarget)
+		{
+			if (!isGeneric || getter.GenericParameters.Count != gitTarget.GenericArguments.Count)
+			{
+				return false;
+			}
+			for (int i = 0; i < gitTarget.GenericArguments.Count; i++)
+			{
+				if (!(gitTarget.GenericArguments[i] is GenericParameter gp) || gp != getter.GenericParameters[i])
+				{
+					return false;
+				}
+			}
+		}
+		else if (isGeneric)
+		{
+			return false;
+		}
+		if (injectComponent && (returnByRef || setter != null || isGeneric))
+		{
+			return false;
+		}
+		if (defaultVal != null && fieldType.ContainsGenericParameter)
+		{
+			return false;
+		}
+
+		// Resolve optional initializer method (must be uniquely matched, as Waylith requires).
+		MethodDefinition initMethod = null;
+		if (initializerName != null)
+		{
+			initMethod = FindInjectedFieldInitializer(declaringType, initializerName, getter, targetType, fieldType);
+			if (initMethod == null)
+			{
+				return false;
+			}
+		}
+
+		// Check default value convertibility when no initializer overrides it.
+		Instruction defaultConstInstr = null;
+		if (initMethod == null && defaultVal != null)
+		{
+			defaultConstInstr = BuildDefaultValueInstruction(defaultVal, fieldType);
+			if (defaultConstInstr == null)
+			{
+				return false;
+			}
+		}
+
+		if (portHooks == null)
+		{
+			portHooks = module.AssemblyReferences.FirstOrDefault(r => r.Name == "PortHooks");
+			if (portHooks == null)
+			{
+				portHooks = new AssemblyNameReference("PortHooks", new Version(0, 0, 0, 0));
+				module.AssemblyReferences.Add(portHooks);
+			}
+		}
+
+		// Build open PortHooks.InjectedFieldSlot<TTarget, TField> reference.
+		var slotOpen = new TypeReference("PortHooks", "InjectedFieldSlot`2", module, portHooks, false);
+		var slotT = new GenericParameter("TTarget", slotOpen);
+		var slotF = new GenericParameter("TField", slotOpen);
+		slotOpen.GenericParameters.Add(slotT);
+		slotOpen.GenericParameters.Add(slotF);
+
+		string slotFieldName;
+		FieldReference slotFieldForGetter;
+		FieldReference slotFieldForSetter = null;
+
+		if (!isGeneric)
+		{
+			var slotInst = new GenericInstanceType(slotOpen);
+			slotInst.GenericArguments.Add(targetType);
+			slotInst.GenericArguments.Add(fieldType);
+
+			slotFieldName = MakeUniqueFieldName(declaringType, "<port17_inj_" + getter.Name + ">");
+			var slotField = new FieldDefinition(slotFieldName, FieldAttributes.Private | FieldAttributes.Static, slotInst);
+			declaringType.Fields.Add(slotField);
+
+			MethodDefinition cctor = GetOrCreateStaticCtor(module, declaringType);
+			List<Instruction> initInstrs = BuildSlotCreationInstructions(
+				module, portHooks, declaringType, null, slotOpen, slotInst, targetType, fieldType, initMethod, defaultConstInstr, slotField);
+			PrependInstructions(cctor, initInstrs);
+
+			slotFieldForGetter = slotField;
+			slotFieldForSetter = slotField;
+		}
+		else
+		{
+			string holderName = MakeUniqueNestedTypeName(declaringType, "<port17_inj_" + getter.Name + ">");
+			var holder = new TypeDefinition("", holderName,
+				TypeAttributes.NestedPrivate | TypeAttributes.Abstract | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit,
+				module.TypeSystem.Object);
+			for (int i = 0; i < getter.GenericParameters.Count; i++)
+			{
+				holder.GenericParameters.Add(new GenericParameter("T" + i, holder));
+			}
+			declaringType.NestedTypes.Add(holder);
+
+			TypeReference holderTarget = SubstituteGenericParams(targetType, getter.GenericParameters, holder.GenericParameters);
+			TypeReference holderField = SubstituteGenericParams(fieldType, getter.GenericParameters, holder.GenericParameters);
+			var holderSlotType = new GenericInstanceType(slotOpen);
+			holderSlotType.GenericArguments.Add(holderTarget);
+			holderSlotType.GenericArguments.Add(holderField);
+
+			var slotFieldDef = new FieldDefinition("Slot", FieldAttributes.Public | FieldAttributes.Static, holderSlotType);
+			holder.Fields.Add(slotFieldDef);
+
+			var holderSelfInst = new GenericInstanceType(holder);
+			foreach (GenericParameter gp in holder.GenericParameters)
+			{
+				holderSelfInst.GenericArguments.Add(gp);
+			}
+			var slotFieldInCctor = new FieldReference("Slot", holderSlotType, holderSelfInst);
+			MethodDefinition cctor = GetOrCreateStaticCtor(module, holder);
+			List<Instruction> initInstrs = BuildSlotCreationInstructions(
+				module, portHooks, declaringType, holder, slotOpen, holderSlotType, holderTarget, holderField, initMethod, defaultConstInstr, slotFieldInCctor);
+			PrependInstructions(cctor, initInstrs);
+
+			var holderForGetter = new GenericInstanceType(holder);
+			foreach (GenericParameter gp in getter.GenericParameters)
+			{
+				holderForGetter.GenericArguments.Add(gp);
+			}
+			slotFieldForGetter = new FieldReference("Slot", holderSlotType, holderForGetter);
+
+			if (setter != null)
+			{
+				var holderForSetter = new GenericInstanceType(holder);
+				foreach (GenericParameter gp in setter.GenericParameters)
+				{
+					holderForSetter.GenericArguments.Add(gp);
+				}
+				slotFieldForSetter = new FieldReference("Slot", holderSlotType, holderForSetter);
+			}
+			slotFieldName = holderName;
+		}
+
+		// Rewrite getter body -> slot.GetRef(arg0) or slot.Get(arg0).
+		var getterSlotInst = new GenericInstanceType(slotOpen);
+		getterSlotInst.GenericArguments.Add(targetType);
+		getterSlotInst.GenericArguments.Add(fieldType);
+		var getMethodRef = new MethodReference(returnByRef ? "GetRef" : "Get", returnByRef ? (TypeReference)new ByReferenceType(slotF) : slotF, getterSlotInst) { HasThis = true };
+		getMethodRef.Parameters.Add(new ParameterDefinition(slotT));
+
+		ReplaceBodyWithInstructions(getter, new[]
+		{
+			Instruction.Create(OpCodes.Ldsfld, slotFieldForGetter),
+			Instruction.Create(OpCodes.Ldarg_0),
+			getterTargetByRef ? Instruction.Create(OpCodes.Ldind_Ref) : null,
+			Instruction.Create(OpCodes.Call, getMethodRef),
+			Instruction.Create(OpCodes.Ret),
+		});
+		AddPortInjectedFieldAttribute(module, portHooks, getter, slotFieldName, injectComponent);
+
+		// Rewrite paired setter body (e.g. C# 14 extension property setter) -> slot.Set(arg0, arg1).
+		if (setter != null)
+		{
+			TypeReference setterRawTarget = setter.Parameters[0].ParameterType;
+			bool setterTargetByRef = setterRawTarget is ByReferenceType;
+			TypeReference setterTarget = setterTargetByRef ? ((ByReferenceType)setterRawTarget).ElementType : setterRawTarget;
+			TypeReference setterField = setter.Parameters[1].ParameterType;
+			var setterSlotInst = new GenericInstanceType(slotOpen);
+			setterSlotInst.GenericArguments.Add(setterTarget);
+			setterSlotInst.GenericArguments.Add(setterField);
+			var setMethodRef = new MethodReference("Set", module.TypeSystem.Void, setterSlotInst) { HasThis = true };
+			setMethodRef.Parameters.Add(new ParameterDefinition(slotT));
+			setMethodRef.Parameters.Add(new ParameterDefinition(slotF));
+
+			ReplaceBodyWithInstructions(setter, new[]
+			{
+				Instruction.Create(OpCodes.Ldsfld, slotFieldForSetter),
+				Instruction.Create(OpCodes.Ldarg_0),
+				setterTargetByRef ? Instruction.Create(OpCodes.Ldind_Ref) : null,
+				Instruction.Create(OpCodes.Ldarg_1),
+				Instruction.Create(OpCodes.Call, setMethodRef),
+				Instruction.Create(OpCodes.Ret),
+			});
+			AddPortInjectedFieldAttribute(module, portHooks, setter, slotFieldName, false);
+		}
+		return true;
+	}
+
+	private static MethodDefinition FindInjectedFieldInitializer(
+		TypeDefinition host,
+		string name,
+		MethodDefinition getter,
+		TypeReference targetType,
+		TypeReference fieldType)
+	{
+		int genericCount = getter.GenericParameters.Count;
+		MethodDefinition found = null;
+		foreach (MethodDefinition candidate in host.Methods)
+		{
+			if (!candidate.IsStatic || candidate.Name != name || candidate.GenericParameters.Count != genericCount)
+			{
+				continue;
+			}
+			if (candidate.Parameters.Count > 1)
+			{
+				continue;
+			}
+			TypeReference candRet = SubstituteGenericParams(candidate.ReturnType, candidate.GenericParameters, getter.GenericParameters);
+			if (!IsAssignableTypeRef(fieldType, candRet) || (fieldType.IsValueType && !SameTypeRef(candRet, fieldType)))
+			{
+				continue;
+			}
+			if (candidate.Parameters.Count == 1)
+			{
+				TypeReference candArg = SubstituteGenericParams(candidate.Parameters[0].ParameterType, candidate.GenericParameters, getter.GenericParameters);
+				if (!IsAssignableTypeRef(candArg, targetType))
+				{
+					continue;
+				}
+			}
+			if (found != null)
+			{
+				return null; // ambiguous
+			}
+			found = candidate;
+		}
+		return found;
+	}
+
+	private static Instruction BuildDefaultValueInstruction(object value, TypeReference fieldType)
+	{
+		try
+		{
+			TypeReference effective = fieldType;
+			TypeDefinition td = TryResolve(fieldType);
+			if (td != null && td.IsEnum)
+			{
+				FieldDefinition valueField = td.Fields.FirstOrDefault(f => !f.IsStatic);
+				if (valueField == null)
+				{
+					return null;
+				}
+				effective = valueField.FieldType;
+			}
+			var inv = System.Globalization.CultureInfo.InvariantCulture;
+			switch (effective.MetadataType)
+			{
+				case MetadataType.String:
+					return value is string s ? Instruction.Create(OpCodes.Ldstr, s) : null;
+				case MetadataType.Boolean:
+					return Instruction.Create(Convert.ToBoolean(value, inv) ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
+				case MetadataType.Char:
+					return Instruction.Create(OpCodes.Ldc_I4, (int)Convert.ToChar(value, inv));
+				case MetadataType.SByte:
+					return Instruction.Create(OpCodes.Ldc_I4, (int)Convert.ToSByte(value, inv));
+				case MetadataType.Byte:
+					return Instruction.Create(OpCodes.Ldc_I4, (int)Convert.ToByte(value, inv));
+				case MetadataType.Int16:
+					return Instruction.Create(OpCodes.Ldc_I4, (int)Convert.ToInt16(value, inv));
+				case MetadataType.UInt16:
+					return Instruction.Create(OpCodes.Ldc_I4, (int)Convert.ToUInt16(value, inv));
+				case MetadataType.Int32:
+					return Instruction.Create(OpCodes.Ldc_I4, Convert.ToInt32(value, inv));
+				case MetadataType.UInt32:
+					return Instruction.Create(OpCodes.Ldc_I4, unchecked((int)Convert.ToUInt32(value, inv)));
+				case MetadataType.Int64:
+					return Instruction.Create(OpCodes.Ldc_I8, Convert.ToInt64(value, inv));
+				case MetadataType.UInt64:
+					return Instruction.Create(OpCodes.Ldc_I8, unchecked((long)Convert.ToUInt64(value, inv)));
+				case MetadataType.Single:
+					return Instruction.Create(OpCodes.Ldc_R4, Convert.ToSingle(value, inv));
+				case MetadataType.Double:
+					return Instruction.Create(OpCodes.Ldc_R8, Convert.ToDouble(value, inv));
+				default:
+					return null;
+			}
+		}
+		catch (Exception)
+		{
+			return null;
+		}
+	}
+
+	private static List<Instruction> BuildSlotCreationInstructions(
+		ModuleDefinition module,
+		AssemblyNameReference portHooks,
+		TypeDefinition declaringType,
+		TypeDefinition genericHolder,
+		TypeReference slotOpen,
+		GenericInstanceType slotInst,
+		TypeReference targetType,
+		TypeReference fieldType,
+		MethodDefinition initMethod,
+		Instruction defaultConstInstr,
+		FieldReference targetSlotField)
+	{
+		var instrs = new List<Instruction>();
+		GenericParameter slotT = slotOpen.GenericParameters[0];
+		GenericParameter slotF = slotOpen.GenericParameters[1];
+
+		if (initMethod != null)
+		{
+			// Check whether initMethod matches the delegate signature exactly; if not (e.g. base parameter or derived return),
+			// emit a small static thunk so CLR delegate construction never depends on signature variance.
+			TypeReference initRet = genericHolder != null
+				? SubstituteGenericParams(initMethod.ReturnType, initMethod.GenericParameters, genericHolder.GenericParameters)
+				: initMethod.ReturnType;
+			TypeReference initArg0 = initMethod.Parameters.Count == 1
+				? (genericHolder != null
+					? SubstituteGenericParams(initMethod.Parameters[0].ParameterType, initMethod.GenericParameters, genericHolder.GenericParameters)
+					: initMethod.Parameters[0].ParameterType)
+				: null;
+
+			bool exactSig = SameTypeRef(initRet, fieldType) && (initMethod.Parameters.Count == 0 || SameTypeRef(initArg0, targetType));
+			MethodReference callableInit;
+			bool takesArg = initMethod.Parameters.Count == 1;
+
+			if (exactSig)
+			{
+				if (genericHolder != null)
+				{
+					var gim = new GenericInstanceMethod(initMethod);
+					foreach (GenericParameter gp in genericHolder.GenericParameters)
+					{
+						gim.GenericArguments.Add(gp);
+					}
+					callableInit = gim;
+				}
+				else
+				{
+					callableInit = initMethod;
+				}
+			}
+			else
+			{
+				TypeDefinition thunkHost = genericHolder ?? declaringType;
+				string thunkName = MakeUniqueMethodName(thunkHost, "<port17_init_" + initMethod.Name + ">");
+				var thunk = new MethodDefinition(thunkName, MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig, fieldType);
+				if (takesArg)
+				{
+					thunk.Parameters.Add(new ParameterDefinition("target", ParameterAttributes.None, targetType));
+				}
+				ILProcessor til = thunk.Body.GetILProcessor();
+				if (takesArg)
+				{
+					til.Emit(OpCodes.Ldarg_0);
+				}
+				MethodReference targetCall = initMethod;
+				if (genericHolder != null)
+				{
+					var gim = new GenericInstanceMethod(initMethod);
+					foreach (GenericParameter gp in genericHolder.GenericParameters)
+					{
+						gim.GenericArguments.Add(gp);
+					}
+					targetCall = gim;
+				}
+				til.Emit(OpCodes.Call, targetCall);
+				if (initRet.IsValueType && !fieldType.IsValueType)
+				{
+					til.Emit(OpCodes.Box, initRet);
+				}
+				til.Emit(OpCodes.Ret);
+				thunkHost.Methods.Add(thunk);
+
+				if (genericHolder != null)
+				{
+					var holderSelf = new GenericInstanceType(genericHolder);
+					foreach (GenericParameter gp in genericHolder.GenericParameters)
+					{
+						holderSelf.GenericArguments.Add(gp);
+					}
+					var thunkRef = new MethodReference(thunk.Name, thunk.ReturnType, holderSelf) { HasThis = false };
+					foreach (ParameterDefinition p in thunk.Parameters)
+					{
+						thunkRef.Parameters.Add(new ParameterDefinition(p.ParameterType));
+					}
+					callableInit = thunkRef;
+				}
+				else
+				{
+					callableInit = thunk;
+				}
+			}
+
+			if (!takesArg)
+			{
+				var init0Open = new TypeReference("PortHooks", "InjectedFieldInit0`1", module, portHooks, false);
+				init0Open.GenericParameters.Add(new GenericParameter("TField", init0Open));
+				var init0Inst = new GenericInstanceType(init0Open);
+				init0Inst.GenericArguments.Add(fieldType);
+				var init0Ctor = new MethodReference(".ctor", module.TypeSystem.Void, init0Inst) { HasThis = true };
+				init0Ctor.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
+				init0Ctor.Parameters.Add(new ParameterDefinition(module.TypeSystem.IntPtr));
+
+				var init0ParamForSlot = new GenericInstanceType(init0Open);
+				init0ParamForSlot.GenericArguments.Add(slotF);
+				var slotCtor = new MethodReference(".ctor", module.TypeSystem.Void, slotInst) { HasThis = true };
+				slotCtor.Parameters.Add(new ParameterDefinition(init0ParamForSlot));
+
+				instrs.Add(Instruction.Create(OpCodes.Ldnull));
+				instrs.Add(Instruction.Create(OpCodes.Ldftn, callableInit));
+				instrs.Add(Instruction.Create(OpCodes.Newobj, init0Ctor));
+				instrs.Add(Instruction.Create(OpCodes.Newobj, slotCtor));
+			}
+			else
+			{
+				var init1Open = new TypeReference("PortHooks", "InjectedFieldInit1`2", module, portHooks, false);
+				init1Open.GenericParameters.Add(new GenericParameter("TTarget", init1Open));
+				init1Open.GenericParameters.Add(new GenericParameter("TField", init1Open));
+				var init1Inst = new GenericInstanceType(init1Open);
+				init1Inst.GenericArguments.Add(targetType);
+				init1Inst.GenericArguments.Add(fieldType);
+				var init1Ctor = new MethodReference(".ctor", module.TypeSystem.Void, init1Inst) { HasThis = true };
+				init1Ctor.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
+				init1Ctor.Parameters.Add(new ParameterDefinition(module.TypeSystem.IntPtr));
+
+				var init1ParamForSlot = new GenericInstanceType(init1Open);
+				init1ParamForSlot.GenericArguments.Add(slotT);
+				init1ParamForSlot.GenericArguments.Add(slotF);
+				var slotCtor = new MethodReference(".ctor", module.TypeSystem.Void, slotInst) { HasThis = true };
+				slotCtor.Parameters.Add(new ParameterDefinition(init1ParamForSlot));
+
+				instrs.Add(Instruction.Create(OpCodes.Ldnull));
+				instrs.Add(Instruction.Create(OpCodes.Ldftn, callableInit));
+				instrs.Add(Instruction.Create(OpCodes.Newobj, init1Ctor));
+				instrs.Add(Instruction.Create(OpCodes.Newobj, slotCtor));
+			}
+		}
+		else if (defaultConstInstr != null)
+		{
+			var slotCtor = new MethodReference(".ctor", module.TypeSystem.Void, slotInst) { HasThis = true };
+			slotCtor.Parameters.Add(new ParameterDefinition(slotF));
+			instrs.Add(defaultConstInstr);
+			instrs.Add(Instruction.Create(OpCodes.Newobj, slotCtor));
+		}
+		else
+		{
+			var slotCtor = new MethodReference(".ctor", module.TypeSystem.Void, slotInst) { HasThis = true };
+			instrs.Add(Instruction.Create(OpCodes.Newobj, slotCtor));
+		}
+
+		instrs.Add(Instruction.Create(OpCodes.Stsfld, targetSlotField));
+		return instrs;
+	}
+
+	private static MethodDefinition GetOrCreateStaticCtor(ModuleDefinition module, TypeDefinition type)
+	{
+		MethodDefinition cctor = type.Methods.FirstOrDefault(m => m.IsConstructor && m.IsStatic);
+		if (cctor != null)
+		{
+			return cctor;
+		}
+		cctor = new MethodDefinition(".cctor",
+			MethodAttributes.Private | MethodAttributes.HideBySig | MethodAttributes.SpecialName | MethodAttributes.RTSpecialName | MethodAttributes.Static,
+			module.TypeSystem.Void);
+		cctor.Body.GetILProcessor().Emit(OpCodes.Ret);
+		type.Methods.Add(cctor);
+		return cctor;
+	}
+
+	private static void PrependInstructions(MethodDefinition method, List<Instruction> instructions)
+	{
+		WidenBranches(method.Body);
+		ILProcessor il = method.Body.GetILProcessor();
+		Instruction first = method.Body.Instructions[0];
+		foreach (Instruction instr in instructions)
+		{
+			il.InsertBefore(first, instr);
+		}
+	}
+
+	private static void ReplaceBodyWithInstructions(MethodDefinition method, Instruction[] instructions)
+	{
+		if (method.DebugInformation != null)
+		{
+			method.DebugInformation.SequencePoints.Clear();
+			method.DebugInformation.Scope = null;
+		}
+		method.Body = new Mono.Cecil.Cil.MethodBody(method);
+		ILProcessor il = method.Body.GetILProcessor();
+		foreach (Instruction instr in instructions)
+		{
+			if (instr != null)
+			{
+				il.Append(instr);
+			}
+		}
+	}
+
+	private static void AddPortInjectedFieldAttribute(ModuleDefinition module, AssemblyNameReference portHooks, MethodDefinition method, string slotFieldName, bool injectComponent)
+	{
+		var attrType = new TypeReference("PortHooks", "PortInjectedFieldAttribute", module, portHooks, false);
+		var attrCtor = new MethodReference(".ctor", module.TypeSystem.Void, attrType) { HasThis = true };
+		attrCtor.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
+		attrCtor.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+		var custom = new CustomAttribute(attrCtor);
+		custom.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.String, slotFieldName));
+		custom.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.Boolean, injectComponent));
+		method.CustomAttributes.Add(custom);
+	}
+
+	private static string MakeUniqueFieldName(TypeDefinition type, string baseName)
+	{
+		string name = baseName;
+		for (int i = 1; type.Fields.Any(f => f.Name == name); i++)
+		{
+			name = baseName + "_" + i;
+		}
+		return name;
+	}
+
+	private static string MakeUniqueNestedTypeName(TypeDefinition type, string baseName)
+	{
+		string name = baseName;
+		for (int i = 1; type.NestedTypes.Any(t => t.Name == name); i++)
+		{
+			name = baseName + "_" + i;
+		}
+		return name;
+	}
+
+	private static string MakeUniqueMethodName(TypeDefinition type, string baseName)
+	{
+		string name = baseName;
+		for (int i = 1; type.Methods.Any(m => m.Name == name); i++)
+		{
+			name = baseName + "_" + i;
+		}
+		return name;
 	}
 
 	/// <summary>
