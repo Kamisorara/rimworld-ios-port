@@ -94,7 +94,10 @@ static NSString *P17Str(id value);
             if ([object isKindOfClass:NSDictionary.class])
                 parsed = object;
             else
-                failure = text;
+                failure = text.length > 240
+                    ? [NSString stringWithFormat:P17L(@"回复不是有效 JSON（%lu 字节）：", @"The reply is not valid JSON (%lu bytes): "),
+                       (unsigned long)text.length]
+                    : text;
         }
         NSDictionary *answer = parsed;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1019,15 +1022,16 @@ static NSString *P17DefaultHint(void)
     (void)tableView;
     if (!P17Bridge.shared.ready)
         return 0;
-    return self.searched ? 2 : 1;
+    // Two stable sections: UIKit rejects a silent 1 -> 2 section change as an invalid update.
+    return 2;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
     (void)tableView;
     if (section == P17SecResults)
-        return self.searchRequest && self.results.count == 0
-            ? 4
+        return self.results.count == 0
+            ? (self.searchRequest ? 4 : 1)
             : (NSInteger)self.results.count + (self.searchRequest || self.moreResults ? 1 : 0);
     return self.items.count ? (NSInteger)self.items.count : 1;
 }
@@ -1043,6 +1047,8 @@ static NSString *P17DefaultHint(void)
     UILabel *label = launcher_label(13, UIFontWeightSemibold, UIColor.secondaryLabelColor);
     if (section == P17SecResults)
         label.text = self.searchRequest ? P17L(@"正在搜索工坊……", @"Searching the Workshop…")
+        : !self.searched
+            ? P17L(@"工坊结果", @"Workshop results")
         : self.searchText.length
             ? [NSString stringWithFormat:P17L(@"搜索「%@」的结果（%lu）", @"Results for “%@” (%lu)"), self.searchText, (unsigned long)self.results.count]
             : [NSString stringWithFormat:P17L(@"订阅最多的 mod（%lu）", @"Most subscribed mods (%lu)"), (unsigned long)self.results.count];
@@ -1075,8 +1081,14 @@ static NSString *P17DefaultHint(void)
                 cell.textLabel.textColor = UIColor.secondaryLabelColor;
             } else {
                 cell.accessoryView = nil;
-                cell.textLabel.text = P17L(@"更多结果……", @"More results…");
-                cell.textLabel.textColor = port17_accent();
+                if (self.results.count == 0) {
+                    cell.textLabel.text = P17L(@"点「搜索」查看工坊结果。", @"Tap Search to show Workshop results.");
+                    cell.textLabel.textColor = UIColor.secondaryLabelColor;
+                } else {
+                    cell.accessoryView = nil;
+                    cell.textLabel.text = P17L(@"更多结果……", @"More results…");
+                    cell.textLabel.textColor = port17_accent();
+                }
             }
             cell.accessoryType = UITableViewCellAccessoryNone;
             return cell;
@@ -1145,6 +1157,8 @@ static NSString *P17DefaultHint(void)
     if (indexPath.section == P17SecResults) {
         NSUInteger row = (NSUInteger)indexPath.row;
         if (row >= self.results.count) {
+            if (!self.searchRequest && !self.moreResults)
+                return;
             [self searchTapped:nil page:self.page + 1 append:YES];
             return;
         }
@@ -1341,12 +1355,8 @@ static NSString *P17DefaultHint(void)
     self.searchRequest = YES;
     self.localNote = P17L(@"正在搜索工坊……", @"Searching the Workshop…");
     [self updateButtons];
-    if (!self.searched) {
-        self.searched = YES;
-        [self.list reloadData];
-    } else {
-        [self.list reloadSections:[NSIndexSet indexSetWithIndex:P17SecResults] withRowAnimation:UITableViewRowAnimationNone];
-    }
+    self.searched = YES;
+    [self.list reloadData];
     [self showStatus];
     [P17Bridge.shared call:@"search" params:@{@"text": text, @"page": @(page), @"append": @(append)}
                  completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
@@ -1364,7 +1374,7 @@ static NSString *P17DefaultHint(void)
         self.moreResults = NO;
         self.localNote = [NSString stringWithFormat:P17L(@"搜索失败：%@", @"Search failed: %@"), error ?: P17Str(reply[@"error"])];
         [self updateButtons];
-        [self.list reloadSections:[NSIndexSet indexSetWithIndex:P17SecResults] withRowAnimation:UITableViewRowAnimationNone];
+        [self.list reloadData];
         [self showStatus];
         return;
     }
@@ -1384,7 +1394,7 @@ static NSString *P17DefaultHint(void)
     self.results = append ? [self.results arrayByAddingObjectsFromArray:found] : found;
     self.moreResults = found.count >= 30;
     [self updateButtons];
-    [self.list reloadSections:[NSIndexSet indexSetWithIndex:P17SecResults] withRowAnimation:UITableViewRowAnimationNone];
+    [self.list reloadData];
     self.localNote = append ? nil : (found.count ? nil : P17L(@"没有搜到。换个关键词试试；留空点「搜索」是订阅最多的 mod。",
                                                              @"No results. Try different keywords; searching with no query lists the most subscribed mods."));
     [self showStatus];

@@ -514,12 +514,16 @@ namespace PortWorkshop
 			return req.TryGetValue(key, out object value) && value is double d && !double.IsNaN(d) ? d : fallback;
 		}
 
-		/// <summary>A JSON string: quotes, backslashes and control characters escaped.</summary>
+		/// <summary>
+		/// A JSON string safe for UIKit's strict JSON reader. Mod titles contain emoji and occasionally broken surrogate
+		/// pairs; escaping every non-ASCII character and replacing lone surrogates keeps the bridge reply parseable.
+		/// </summary>
 		private static string Q(string text)
 		{
 			var sb = new StringBuilder("\"");
-			foreach (char c in text ?? "")
+			for (int at = 0; at < (text ?? "").Length; at++)
 			{
+				char c = text[at];
 				if (c == '"' || c == '\\')
 				{
 					sb.Append('\\').Append(c);
@@ -528,9 +532,20 @@ namespace PortWorkshop
 				{
 					sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
 				}
-				else
+				else if (c <= 0x7e)
 				{
 					sb.Append(c);
+				}
+				else if (char.IsHighSurrogate(c) && at + 1 < text.Length && char.IsLowSurrogate(text[at + 1]))
+				{
+					sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+					sb.Append("\\u").Append(((int)text[at + 1]).ToString("x4", CultureInfo.InvariantCulture));
+					at++;
+				}
+				else
+				{
+					// A lone surrogate cannot go through UTF-8 as JSON; NSJSONSerialization would reject the whole reply.
+					sb.Append(char.IsSurrogate(c) ? "\\uFFFD" : "\\u" + ((int)c).ToString("x4", CultureInfo.InvariantCulture));
 				}
 			}
 			return sb.Append('"').ToString();

@@ -165,6 +165,8 @@ Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downlo
   0.4.83 起：搜索也是同一个形态——`search` 只把 Steam 的 QueryFiles 挪进托管后台任务并立即回「搜索中」，
   原生 0.6 秒轮询 `searchStatus`；20 秒没有应答算失败，玩家可发 `cancelSearch`。串行桥不再被一页结果堵住，
   Steam 登录态和下载进度也照常推进。
+  0.4.84 起：工坊表固定「结果 + 下载列表」两个 section，未搜索时也能看下载列表；结果结构变化只 `reloadData`，
+  避免 UIKit 对 1→2 section 的无效更新。托管 JSON 会转义全部非 ASCII 并替换坏代理项，严格 JSON 不会再整批拒收。
   0.4.81 起：首页容器出现也会启动 1 秒 `status` 轮询，最近一次实况供首页卡使用；有记住的登录时首页就自动连接，
   不是等到创意工坊页才连。
 - 转交之前 `launcher_bridge_prepare_handover`：发 `close`——托管侧撤回语言覆盖、断开 Steam（记住的登录留着），
