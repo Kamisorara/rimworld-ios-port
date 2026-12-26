@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using HarmonyLib;
 using RimWorld;
@@ -424,6 +425,7 @@ namespace PortMobile
 			{
 				return; // the game is not up yet
 			}
+			FocusEngineWindow();
 			// A tier-up silently drops a Harmony patch (0.4.17): the heartbeat is how a dead
 			// machine shows in the log instead of hiding as "only single clicks"; the frames
 			// a second, how a machine too slow shows (a drag is only as smooth as its frames).
@@ -446,6 +448,43 @@ namespace PortMobile
 
 		private static int machineFrames;
 		private static double heartbeatAt;
+
+		// The scene handover can happen after iOS has already reported the app active, so the engine's
+		// lifecycle observer does not run again and its window stays unfocused. The loading frames still
+		// run (Application.runInBackground is true), but once Prefs.Apply turns it off, RunFrame returns
+		// before OnUpdate: the menu is frozen while PrePollEvents and this machine's heartbeat remain alive.
+		private static bool focusFixTried;
+		private static MethodInfo reportFocus;
+
+		private static void FocusEngineWindow()
+		{
+			if (focusFixTried)
+			{
+				return;
+			}
+			Waylith.EngineApplication app = Waylith.EngineApplication.Instance;
+			var window = app?.Window;
+			if (window == null || window.IsFocused)
+			{
+				return;
+			}
+			focusFixTried = true;
+			try
+			{
+				reportFocus = window.GetType().GetMethod(
+					"ReportFocus", BindingFlags.Instance | BindingFlags.NonPublic);
+				if (reportFocus == null)
+				{
+					throw new MissingMethodException(window.GetType().FullName, "ReportFocus");
+				}
+				reportFocus.Invoke(window, new object[] { true });
+				Console.WriteLine("[mobile] ios focus fix: focused the engine window after scene handover");
+			}
+			catch (Exception e)
+			{
+				Log("ios focus fix failed: " + e);
+			}
+		}
 
 		private static bool ridingThePoll, pollSought;
 
