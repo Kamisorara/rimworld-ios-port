@@ -1467,6 +1467,7 @@ EXPORT int wa_init(uint32_t sampleRate, uint32_t channels, int nullBackend)
     g_nullBackend = nullBackend != 0;
     g_contextConfig = ma_context_config_init();
     g_contextConfig.allocationCallbacks = g_allocCallbacks;
+    g_contextConfig.coreaudio.sessionCategory = ma_ios_session_category_playback;
     g_deviceConfig = ma_device_config_init(ma_device_type_playback);
     g_deviceConfig.playback.format = ma_format_f32;
     g_deviceConfig.playback.channels = channels - 1 < 8 ? channels : 2;
