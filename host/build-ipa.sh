@@ -430,6 +430,8 @@ cp "$RT_DIR"/*.dll "$APP/"
 #     → PortMobile 手机层启动即死 → 触控全部退化为单击（m4-touch-8 真机裁决）。
 #     官方 ios runtime pack 的 mscorlib facade（同 4.0.0.0 身份，可执行；ReadyToRun
 #     关闭时走 JIT）入仓 prebuilt/mscorlib.dll，这里原位覆盖。
+#     The prebuilt copy also forwards System.Runtime.CompilerServices.Unsafe, which mods built for
+#     Mono take from mscorlib (Adaptive Storage Framework); scripts/forward-unsafe makes it.
 [ -f "$ROOT/prebuilt/mscorlib.dll" ] && cp "$ROOT/prebuilt/mscorlib.dll" "$APP/mscorlib.dll"
 cp "$ROOT/build-m2/hello/Hello.dll" "$APP/"
 
