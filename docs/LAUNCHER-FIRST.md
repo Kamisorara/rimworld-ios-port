@@ -162,6 +162,9 @@ Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downlo
   应答回主线程；同一时刻只有一个请求在跑，跑着的时候不轮询。轮询 0.6 秒一轮，`status` 与 `items` 交替。
   0.4.80 起：第一次 `status` 看到「已记住登录」就自动发 `start`；在线后自动发一次 `subscriptions`。订阅、
   已装检查和搜索结果的详情读取在托管侧起后台任务，`items` 轮询继续看进度，不再让桥调用等到读完。
+  0.4.83 起：搜索也是同一个形态——`search` 只把 Steam 的 QueryFiles 挪进托管后台任务并立即回「搜索中」，
+  原生 0.6 秒轮询 `searchStatus`；20 秒没有应答算失败，玩家可发 `cancelSearch`。串行桥不再被一页结果堵住，
+  Steam 登录态和下载进度也照常推进。
   0.4.81 起：首页容器出现也会启动 1 秒 `status` 轮询，最近一次实况供首页卡使用；有记住的登录时首页就自动连接，
   不是等到创意工坊页才连。
 - 转交之前 `launcher_bridge_prepare_handover`：发 `close`——托管侧撤回语言覆盖、断开 Steam（记住的登录留着），
@@ -181,17 +184,23 @@ Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downlo
 | `code` | `code` | 提交 Steam Guard 验证码 |
 | `signout` | — | 退出登录（删记住的令牌） |
 | `playing` | `on` | 「在 Steam 上计时」开关 |
-| `items` | — | 下载列表：`items[{id,title,size,updated,manifest,state,progress,error,selected,collection,requiredBy}]`、`busy`、`status` |
+| `items` | — | 下载列表：`items[{id,title,size,updated,manifest,state,progress,error,selected,collection,requiredBy}]`、`busy`、`status`、`download{active,progress,downloaded,total,speed,eta,index,count}` |
 | `add` | `text` | 后台读取并勾选条目详情（搜到的一条），立刻回当前列表 |
-| `subscriptions` / `installed` | — | 后台读我的订阅 / 已装的工坊 mod（有更新的勾上），立刻回当前列表 |
-| `select` / `unselect` / `selectAll` / `selectNone` | `ids` | 勾选 |
-| `download` | — | 下载 / 更新勾选的 |
-| `search` | `text`、`page` | 搜工坊（空 = 订阅最多），一页 30 条：`results[{id,title,desc,size,updated,preview,subs,state,required}]` |
+| `subscriptions` / `installed` | — | 后台读我的订阅 / 已装的工坊 mod，立刻回当前列表；0.4.83 起订阅不清勾，「检查更新」仍只把有更新项勾上 |
+| `select` / `unselect` / `selectAll` / `selectNone` | `ids` | 勾选；`selectAll` 只选未装 / 过期 / 版本未知项，不把已最新项再排进队列 |
+| `download` / `cancelDownloads` | — | 下载 / 更新勾选的；取消整批（正在写入的当前项收尾或中断后标记已取消） |
+| `cancelItem` / `retry` | `id` | 取消排队项（取消正在下载项会停整批）；单独重试失败项 |
+| `search` | `text`、`page`、`append` | 启动工坊搜索（空 = 订阅最多），立刻回 `searching=true`；原生接着轮询 `searchStatus`。完成应答一页 30 条：`results[{id,title,desc,size,updated,preview,subs,state,required}]` |
+| `searchStatus` | — | 查上一条 `search`：还在跑回 `searching=true`；完成回 `query/page/append/results`；失败 / 取消回 `ok=false` |
+| `cancelSearch` | — | 作废当前搜索；晚回的旧 Steam 应答按 token 丢弃 |
 | `report` | — | 上一批下载的结果（`lines`） |
 | `close` | — | 转交前的收尾；应答 `busy` |
 
-搜索结果点一条 = 加进列表并勾选；「下载 / 更新选中（n）」开始下载，列表里看进度，收工弹报告并让 Mod 页重扫
-（新 mod 在「未启用」里，要自己在 Mod 页开）。二维码用 CoreImage 的 `CIQRCodeGenerator`（`build-ipa.sh` 链接
+搜索结果点一条 = 加进列表并勾选；长按 = 详情（描述、大小、更新时间、订阅数、依赖和 ID），详情里也能加入。
+「我的订阅」只刷新清单，不替玩家把几十个 mod 全部勾上。搜索时按钮变「取消」，旁边转 spinner；首屏出骨架行，
+追加页出加载行；预览图加载时有 spinner、失败有占位图。下载中条目的预览图上叠真实进度，工坊卡有总进度条和
+速度 / 剩余时间；滑动下载行可取消排队项 / 取消整批 / 重试失败项。「下载 / 更新选中（n）」开始下载，收工弹报告
+并让 Mod 页重扫（新 mod 在「未启用」里，要自己在 Mod 页开）。二维码用 CoreImage 的 `CIQRCodeGenerator`（`build-ipa.sh` 链接
 `-framework CoreImage`）：生成器一个码块出一个像素，再整数倍最近邻放大到白底位图上、四周留 4 个码块——
 直接对 CIImage 做缩放是线性插值，放大十几倍后码块的边全是渐变，手机扫得慢甚至扫不出。
 
@@ -224,8 +233,11 @@ Steam 与工坊都在托管侧（`workshop/`：SteamKit2 的 `Session`、`Downlo
 3. **启动器转交（0.4.78）**：主菜单不再静止；点菜单项有反应，引擎帧更新每个 15 秒窗口至少 +30。日志应有一行
    `[mobile] ios focus fix: focused the engine window after scene handover`（若窗口已被系统标成 focused 则不出现）；
    60 秒内不出现看门狗 abort。
-4. 搜索：输入关键词 → 结果带预览图、订阅数、状态；点一条 → 「下载列表」里出现并打勾，「下载 / 更新选中（1）」
-   可点 → 进度 → 报告 → Mod 页「未启用」里出现这个 mod；「我的订阅」「检查更新」能列出东西。
+4. 搜索：输入关键词 → 搜索按钮变「取消」并转 spinner，首屏出骨架行；完成后结果带预览图、订阅数、状态；
+   点一条 → 「下载列表」里出现并打勾，「下载 / 更新选中（1）」可点 → 单项进度条、总进度条和文字状态
+   → 报告 → Mod 页「未启用」里出现这个 mod；长按结果能看详情；搜索进行中再点按钮能取消。20 秒无应答出
+   超时错误。「我的订阅」列出来但一个都不自动勾；「全选」不把已最新项排队；「检查更新」仍只勾有更新项。
+   下载中滑动行可取消；失败滑动行可重试；取消后状态是「失败：已取消」，再点重试能重新下载。
    0.4.80 / 0.4.81：已有 `steam/login` 时，启动页先显示“正在连接”，随后变“已登录：账号”并加载订阅；日志有
    `发现记住的登录，自动连接 Steam` → Session 的 `connected` / `signing in with the remembered sign-in` /
    `signed in` → `创意工坊：读取我的订阅` → `subscriptions page ...`。

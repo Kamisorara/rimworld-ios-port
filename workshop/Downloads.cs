@@ -64,15 +64,123 @@ namespace PortWorkshop
 		public static volatile string Status = "";
 		private static readonly List<object> outcomes = new List<object>();
 		public static volatile bool ReportReady;
+		private static readonly object progressGate = new object();
+		private static List<Item> downloadBatch;
+		private static CancellationTokenSource downloadCancel;
+		private static long progressSampleAt;
+		private static ulong progressSampleBytes;
+		private static double downloadSpeed;
 
 		public static string ModsFolder;
 		public static Version GameVersion;
 
 		private static string StageRoot => Path.Combine(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..")), "WorkshopStage");
 
+		internal sealed class DownloadStats
+		{
+			public bool active;
+			public float progress;
+			public ulong downloaded;
+			public ulong total;
+			public double speed;
+			public double eta;
+			public int index;
+			public int count;
+		}
+
 		private static void Log(string text)
 		{
 			WorkshopLog.Write(text);
+		}
+
+		private static string CancelledText => Texts.Say("已取消。", "Cancelled.");
+
+		private static ulong DownloadedBytes()
+		{
+			ulong bytes = 0;
+			lock (Items)
+			{
+				foreach (Item item in downloadBatch ?? new List<Item>())
+				{
+					if (item.State == ItemState.Done || item.State == ItemState.Installing)
+					{
+						bytes += item.Size;
+					}
+					else
+					{
+						bytes += (ulong)Math.Min((double)item.Size, Math.Max(0.0, item.Progress * item.Size));
+					}
+				}
+			}
+			return bytes;
+		}
+
+		private static void NoteProgress()
+		{
+			long now = Environment.TickCount64;
+			ulong bytes = DownloadedBytes();
+			lock (progressGate)
+			{
+				if (progressSampleAt > 0)
+				{
+					double seconds = (now - progressSampleAt) / 1000.0;
+					if (seconds > 0.15)
+					{
+						double instant = (bytes - progressSampleBytes) / seconds;
+						downloadSpeed = downloadSpeed <= 0 ? instant : downloadSpeed * 0.75 + instant * 0.25;
+						progressSampleAt = now;
+						progressSampleBytes = bytes;
+					}
+				}
+				else
+				{
+					progressSampleAt = now;
+					progressSampleBytes = bytes;
+				}
+			}
+			DownloadStats summary = Summary();
+			if (summary.active && summary.count > 0 && downloadCancel?.IsCancellationRequested != true)
+			{
+				Status = Texts.Say(
+					$"下载 {summary.index}/{summary.count} · {summary.progress * 100:0}% · {summary.speed / 1048576.0:0.0} MB/s · 剩余 {Math.Max(0, (int)Math.Ceiling(summary.eta))} 秒",
+					$"Download {summary.index}/{summary.count} · {summary.progress * 100:0}% · {summary.speed / 1048576.0:0.0} MB/s · {Math.Max(0, (int)Math.Ceiling(summary.eta))} s left");
+			}
+		}
+
+		private static DownloadStats Summary()
+		{
+			var result = new DownloadStats();
+			List<Item> batch;
+			lock (progressGate)
+			{
+				batch = downloadBatch;
+			}
+			if (batch == null)
+			{
+				return result;
+			}
+			lock (Items)
+			{
+				result.active = true;
+				result.count = batch.Count;
+				result.index = batch.Count(item => item.State == ItemState.Done || item.State == ItemState.Failed) + 1;
+				result.total = (ulong)batch.Sum(item => (long)item.Size);
+				result.downloaded = DownloadedBytes();
+				result.progress = result.total > 0 ? (float)((double)result.downloaded / result.total) : 0f;
+			}
+			lock (progressGate)
+			{
+				result.speed = Math.Max(0, downloadSpeed);
+				result.eta = result.speed > 1 && result.total > result.downloaded
+					? (result.total - result.downloaded) / result.speed
+					: 0;
+			}
+			return result;
+		}
+
+		public static DownloadStats DownloadSummary()
+		{
+			return Summary();
 		}
 
 		public static List<Item> Snapshot()
@@ -252,7 +360,7 @@ namespace PortWorkshop
 			}
 		}
 
-		private static void Run(string what, Func<Task> work)
+		private static void Run(string what, Func<Task> work, Action finished = null)
 		{
 			if (Busy)
 			{
@@ -277,6 +385,7 @@ namespace PortWorkshop
 				}
 				finally
 				{
+					finished?.Invoke();
 					Busy = false;
 				}
 			});
@@ -298,8 +407,9 @@ namespace PortWorkshop
 			Run(Texts.Say("正在读取订阅……", "Reading the subscriptions..."), async () =>
 			{
 				List<PublishedFileDetails> subscribed = await Session.Subscriptions();
-				await Add(subscribed.Select(d => d.publishedfileid).ToList(), true);
-				Status = Texts.Say("订阅了 " + subscribed.Count + " 个。", subscribed.Count + " subscribed.");
+				await Add(subscribed.Select(d => d.publishedfileid).ToList(), false);
+				Status = Texts.Say("已列出 " + subscribed.Count + " 个订阅；要下载或更新就自己勾选。",
+					subscribed.Count + " subscriptions listed; tick what to download or update.");
 			});
 		}
 
@@ -361,30 +471,73 @@ namespace PortWorkshop
 			}
 			if (chosen.Count == 0)
 			{
+				Status = Texts.Say("没有可下载的选中项。", "No selected item can be downloaded.");
+				return;
+			}
+			DownloadItems(chosen);
+		}
+
+		public static void RetryItem(ulong id)
+		{
+			if (Busy)
+			{
+				return;
+			}
+			Item item;
+			lock (Items)
+			{
+				item = Items.FirstOrDefault(i => i.Id == id && i.State == ItemState.Failed);
+			}
+			if (item == null || (item.Manifest == 0 && item.FileUrl.Length == 0))
+			{
+				Status = Texts.Say("这个失败项现在不能重试。", "This failed item cannot be retried now.");
+				return;
+			}
+			DownloadItems(new List<Item> { item });
+		}
+
+		private static void DownloadItems(List<Item> chosen)
+		{
+			if (Busy)
+			{
 				return;
 			}
 			Log(chosen.Count + " chosen for download: " + string.Join(", ", chosen.Select(i => i.Id.ToString())));
-			Run(Texts.Say("下载中……", "Downloading..."), async () =>
+			downloadCancel = new CancellationTokenSource();
+			downloadBatch = chosen;
+			progressSampleAt = 0;
+			progressSampleBytes = 0;
+			downloadSpeed = 0;
+			CancellationToken cancel = downloadCancel.Token;
+			Run(Texts.Say("准备下载……", "Preparing to download..."), async () =>
 			{
 				lock (outcomes)
 				{
 					outcomes.Clear();
 				}
-				int done = 0;
 				foreach (Item item in chosen)
 				{
-					Status = Texts.Say($"下载中（{done + 1}/{chosen.Count}）：{item.Title}", $"Downloading ({done + 1}/{chosen.Count}): {item.Title}");
 					try
 					{
-						await Download(item);
+						cancel.ThrowIfCancellationRequested();
+						await Download(item, cancel);
+						NoteProgress();
+					}
+					catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+					{
+						item.State = ItemState.Failed;
+						item.Error = CancelledText;
+						item.Selected = false;
+						Log("download of " + item.Id + " was cancelled");
+						NoteProgress();
 					}
 					catch (Exception e)
 					{
 						Log("download of " + item.Id + " failed: " + e);
 						item.State = ItemState.Failed;
 						item.Error = e.Message;
+						NoteProgress();
 					}
-					done++;
 				}
 				int ok = chosen.Count(i => i.State == ItemState.Done);
 				Log(ok + " of " + chosen.Count + " installed");
@@ -392,7 +545,71 @@ namespace PortWorkshop
 				// The main menu's update notice no longer names what is installed anew now.
 				Updates.Refresh(ModsFolder);
 				ReportReady = true;
+			}, () =>
+			{
+				downloadBatch = null;
+				downloadCancel = null;
 			});
+		}
+
+		public static void CancelDownloads()
+		{
+			CancellationTokenSource cancel = downloadCancel;
+			cancel?.Cancel();
+			lock (Items)
+			{
+				foreach (Item item in Items.Where(i => i.State == ItemState.Queued))
+				{
+					item.State = ItemState.Failed;
+					item.Error = CancelledText;
+					item.Selected = false;
+				}
+			}
+			if (cancel != null)
+			{
+				Log("download batch cancellation requested");
+				Status = Texts.Say("正在取消下载……", "Cancelling the download…");
+			}
+			NoteProgress();
+		}
+
+		public static void CancelItem(ulong id)
+		{
+			Item active = null;
+			Item queued = null;
+			lock (Items)
+			{
+				foreach (Item item in Items)
+				{
+					if (item.Id != id)
+					{
+						continue;
+					}
+					if (item.State == ItemState.Downloading || item.State == ItemState.Installing)
+					{
+						active = item;
+					}
+					else if (item.State == ItemState.Queued)
+					{
+						queued = item;
+					}
+					break;
+				}
+			}
+			if (active != null)
+			{
+				CancelDownloads();
+				return;
+			}
+			if (queued != null)
+			{
+				queued.State = ItemState.Failed;
+				queued.Error = CancelledText;
+				queued.Selected = false;
+				Log("queued download of " + id + " was cancelled");
+				Status = Texts.Say("已取消排队的下载。", "Cancelled the queued download.");
+				NoteProgress();
+			}
 		}
 
 		/// <summary>On the game's thread: the mod page is refreshed and a box says what was installed.</summary>
@@ -432,7 +649,7 @@ namespace PortWorkshop
 			return lines;
 		}
 
-		private static async Task Download(Item item)
+		private static async Task Download(Item item, CancellationToken cancel)
 		{
 			item.State = ItemState.Downloading;
 			long begin = Environment.TickCount64;
@@ -446,13 +663,14 @@ namespace PortWorkshop
 			Directory.CreateDirectory(modFolder);
 			try
 			{
+				cancel.ThrowIfCancellationRequested();
 				if (item.Manifest != 0)
 				{
-					await FromDepot(item, modFolder);
+					await FromDepot(item, modFolder, cancel);
 				}
 				else if (item.FileUrl.Length > 0)
 				{
-					await FromUrl(item, modFolder, stage);
+					await FromUrl(item, modFolder, stage, cancel);
 				}
 				else
 				{
@@ -547,8 +765,9 @@ namespace PortWorkshop
 		}
 
 		/// <summary>As the Steam client does it: RimWorld's depot holds the item; its manifest lists the files and their chunks.</summary>
-		private static async Task FromDepot(Item item, string folder)
+		private static async Task FromDepot(Item item, string folder, CancellationToken cancel)
 		{
+			cancel.ThrowIfCancellationRequested();
 			byte[] key = await Session.DepotKey();
 			List<Server> servers = await Session.Servers();
 			ulong code = await Session.RequestCode(item.Manifest);
@@ -557,13 +776,18 @@ namespace PortWorkshop
 			Exception last = null;
 			foreach (Server server in servers.Take(10))
 			{
+				cancel.ThrowIfCancellationRequested();
 				try
 				{
-					string token = await Session.CdnToken(server);
-					manifest = await Session.Cdn.DownloadManifestAsync(Session.App, item.Manifest, code, server, key, null, token);
+					string cdnToken = await Session.CdnToken(server);
+					manifest = await Session.Cdn.DownloadManifestAsync(Session.App, item.Manifest, code, server, key, null, cdnToken);
 					chunkServer = server;
-					Log("manifest of " + item.Id + " from " + server.Host + (token != null ? " (with a token)" : ""));
+					Log("manifest of " + item.Id + " from " + server.Host + (cdnToken != null ? " (with a token)" : ""));
 					break;
+				}
+				catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+				{
+					throw;
 				}
 				catch (Exception e)
 				{
@@ -610,20 +834,26 @@ namespace PortWorkshop
 			int next = 0;
 			var tasks = chunkJobs.Select(async job =>
 			{
-				await gate.WaitAsync();
+				await gate.WaitAsync(cancel);
 				try
 				{
+					cancel.ThrowIfCancellationRequested();
 					byte[] buffer = new byte[job.chunk.UncompressedLength];
 					int written = -1;
 					Exception failure = null;
 					int start = Interlocked.Increment(ref next);
 					for (int attempt = 0; attempt < 5 && written < 0; attempt++)
 					{
+						cancel.ThrowIfCancellationRequested();
 						Server server = attempt == 0 ? chunkServer : servers[(start + attempt) % Math.Min(servers.Count, 10)];
 						try
 						{
-							string token = await Session.CdnToken(server);
-							written = await Session.Cdn.DownloadDepotChunkAsync(Session.App, job.chunk, server, buffer, key, null, token);
+							string cdnToken = await Session.CdnToken(server);
+							written = await Session.Cdn.DownloadDepotChunkAsync(Session.App, job.chunk, server, buffer, key, null, cdnToken);
+						}
+						catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+						{
+							throw;
 						}
 						catch (Exception e)
 						{
@@ -640,6 +870,8 @@ namespace PortWorkshop
 					}
 					ulong now = Interlocked.Add(ref done, (ulong)written);
 					item.Progress = total > 0 ? (float)now / total : 1f;
+					cancel.ThrowIfCancellationRequested();
+					NoteProgress();
 				}
 				finally
 				{
@@ -650,16 +882,17 @@ namespace PortWorkshop
 		}
 
 		/// <summary>An old item that is one file on Steam's servers (a zip of the mod, as far as RimWorld goes).</summary>
-		private static async Task FromUrl(Item item, string folder, string stage)
+		private static async Task FromUrl(Item item, string folder, string stage, CancellationToken cancel)
 		{
+			cancel.ThrowIfCancellationRequested();
 			string zip = Path.Combine(stage, "item.zip");
-			using (var http = new HttpClient())
-			using (var response = await http.GetAsync(item.FileUrl, HttpCompletionOption.ResponseHeadersRead))
+			using (var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) })
+			using (var response = await http.GetAsync(item.FileUrl, HttpCompletionOption.ResponseHeadersRead, cancel))
 			{
 				response.EnsureSuccessStatusCode();
 				using var source = await response.Content.ReadAsStreamAsync();
 				using var target = File.Create(zip);
-				await source.CopyToAsync(target);
+				await source.CopyToAsync(target, cancel);
 			}
 			ZipFile.ExtractToDirectory(zip, folder);
 			File.Delete(zip);

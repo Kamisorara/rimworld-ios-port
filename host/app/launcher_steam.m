@@ -310,6 +310,8 @@ static NSCache<NSString *, UIImage *> *P17Images(void)
 @property (strong, nonatomic) UILabel *title;
 @property (strong, nonatomic) UILabel *subtitle;
 @property (strong, nonatomic) UILabel *badge;
+@property (strong, nonatomic) UIProgressView *progress;
+@property (strong, nonatomic) UIActivityIndicatorView *imageSpinner;
 @property (nonatomic) NSInteger generation;
 - (void)showPreview:(NSString *)url;
 @end
@@ -336,6 +338,17 @@ static NSCache<NSString *, UIImage *> *P17Images(void)
         _badge.textAlignment = NSTextAlignmentRight;
         [_badge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [_badge setContentCompressionResistancePriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisHorizontal];
+        _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleBar];
+        _progress.progressTintColor = port17_accent();
+        _progress.trackTintColor = [UIColor colorWithWhite:1 alpha:0.16];
+        _progress.layer.cornerRadius = 1.5;
+        _progress.layer.masksToBounds = YES;
+        _progress.hidden = YES;
+        [_preview addSubview:_progress];
+        _imageSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        _imageSpinner.color = port17_accent();
+        _imageSpinner.hidesWhenStopped = YES;
+        [_preview addSubview:_imageSpinner];
         UIView *content = self.contentView;
         [content addSubview:_preview];
         [content addSubview:_title];
@@ -348,6 +361,11 @@ static NSCache<NSString *, UIImage *> *P17Images(void)
             [_preview.widthAnchor constraintEqualToConstant:56],
             [_preview.heightAnchor constraintEqualToConstant:56],
             [_preview.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor constant:-10], // 文字短时行高也容得下图
+            [_progress.leadingAnchor constraintEqualToAnchor:_preview.leadingAnchor constant:2],
+            [_progress.trailingAnchor constraintEqualToAnchor:_preview.trailingAnchor constant:-2],
+            [_progress.bottomAnchor constraintEqualToAnchor:_preview.bottomAnchor constant:-5],
+            [_imageSpinner.centerXAnchor constraintEqualToAnchor:_preview.centerXAnchor],
+            [_imageSpinner.centerYAnchor constraintEqualToAnchor:_preview.centerYAnchor],
             [_title.topAnchor constraintEqualToAnchor:content.topAnchor constant:10],
             [_title.leadingAnchor constraintEqualToAnchor:_preview.trailingAnchor constant:12],
             [_title.trailingAnchor constraintLessThanOrEqualToAnchor:_badge.leadingAnchor constant:-8],
@@ -371,13 +389,18 @@ static NSCache<NSString *, UIImage *> *P17Images(void)
     self.generation++;
     NSInteger generation = self.generation;
     self.preview.image = nil;
+    self.progress.hidden = YES;
+    self.progress.progress = 0;
+    [self.imageSpinner stopAnimating];
     if (url.length == 0)
         return;
     UIImage *hit = [P17Images() objectForKey:url];
     if (hit) {
         self.preview.image = hit;
+        [self.imageSpinner stopAnimating];
         return;
     }
+    [self.imageSpinner startAnimating];
     __weak P17ItemCell *ws = self;
     _task = [NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:url]
                                      completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -388,7 +411,10 @@ static NSCache<NSString *, UIImage *> *P17Images(void)
             P17ItemCell *me = ws;
             if (!me || me.generation != generation)
                 return;
+            [me.imageSpinner stopAnimating];
             me.preview.image = image;
+            if (!image)
+                me.preview.image = [UIImage systemImageNamed:@"square.grid.2x2"];
             if (image)
                 [P17Images() setObject:image forKey:url cost:cost];
         });
@@ -399,9 +425,65 @@ static NSCache<NSString *, UIImage *> *P17Images(void)
 - (void)prepareForReuse
 {
     [super prepareForReuse];
+    self.progress.hidden = YES;
+    self.progress.progress = 0;
+    [self.imageSpinner stopAnimating];
     [self showPreview:nil];
 }
 
+@end
+
+// 搜索首屏的骨架：形状和真实结果行一致，比一整块 spinner 更能说明“在等数据”。
+@interface P17SkeletonCell : UITableViewCell
+@end
+
+@implementation P17SkeletonCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
+{
+    if ((self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:reuseIdentifier])) {
+        self.backgroundColor = UIColor.clearColor;
+        UIView *preview = [UIView new];
+        preview.translatesAutoresizingMaskIntoConstraints = NO;
+        preview.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+        preview.layer.cornerRadius = 10;
+        UIView *title = [UIView new];
+        title.translatesAutoresizingMaskIntoConstraints = NO;
+        title.backgroundColor = [UIColor colorWithWhite:1 alpha:0.13];
+        title.layer.cornerRadius = 5;
+        UIView *line1 = [UIView new];
+        line1.translatesAutoresizingMaskIntoConstraints = NO;
+        line1.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+        line1.layer.cornerRadius = 4;
+        UIView *line2 = [UIView new];
+        line2.translatesAutoresizingMaskIntoConstraints = NO;
+        line2.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
+        line2.layer.cornerRadius = 4;
+        UIView *content = self.contentView;
+        [content addSubview:preview];
+        [content addSubview:title];
+        [content addSubview:line1];
+        [content addSubview:line2];
+        UILayoutGuide *margin = content.layoutMarginsGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [preview.leadingAnchor constraintEqualToAnchor:margin.leadingAnchor],
+            [preview.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
+            [preview.widthAnchor constraintEqualToConstant:56],
+            [preview.heightAnchor constraintEqualToConstant:56],
+            [title.leadingAnchor constraintEqualToAnchor:preview.trailingAnchor constant:12],
+            [title.topAnchor constraintEqualToAnchor:content.topAnchor constant:14],
+            [title.heightAnchor constraintEqualToConstant:15],
+            [line1.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
+            [line1.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:9],
+            [line1.heightAnchor constraintEqualToConstant:10],
+            [line2.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
+            [line2.topAnchor constraintEqualToAnchor:line1.bottomAnchor constant:8],
+            [line2.heightAnchor constraintEqualToConstant:10],
+            [line2.trailingAnchor constraintEqualToAnchor:margin.trailingAnchor],
+            [line2.bottomAnchor constraintLessThanOrEqualToAnchor:content.bottomAnchor constant:-14],
+        ]];
+    }
+    return self;
+}
 @end
 
 // ---- 页面：上面两张卡（Steam 登录、工坊操作），下面两张表（搜索结果、下载列表）----
@@ -425,15 +507,19 @@ static const NSInteger P17SecResults = 0, P17SecList = 1;
 // 工坊卡
 @property (strong, nonatomic) UIView *workshopCard;
 @property (strong, nonatomic) UITextField *searchField;
-@property (strong, nonatomic) UIButton *selectButton, *downloadButton;
+@property (strong, nonatomic) UIButton *searchButton, *selectButton, *downloadButton, *cancelButton;
 @property (strong, nonatomic) UILabel *statusLabel;
+@property (strong, nonatomic) UIActivityIndicatorView *searchSpinner;
+@property (strong, nonatomic) UIProgressView *downloadProgress;
 // 状态
 @property (copy, nonatomic) NSString *state, *account, *message, *codePrompt, *qr;
 @property (copy, nonatomic) NSString *managedStatus, *localNote, *bridgeError, *itemsSignature;
 @property (strong, nonatomic) NSArray<NSDictionary<NSString *, id> *> *items, *results;
 @property (nonatomic) BOOL busy, wasBusy, remembered, playing, searched, flip, languageSent, wasReady, moreResults;
 @property (nonatomic) BOOL subscriptionsRequest;       // 页面上的一次“读取订阅”请求还没回第一份应答
+@property (nonatomic) BOOL searchRequest;              // search 已交给托管后台任务，searchStatus 还没拿到结果
 @property (nonatomic) NSInteger chosen, page;
+@property (nonatomic) NSInteger searchGeneration;      // 新搜索作废旧 searchStatus 应答
 @property (copy, nonatomic) NSString *searchText;
 @property (strong, nonatomic) NSTimer *timer;
 @end
@@ -476,7 +562,12 @@ static NSString *P17DefaultHint(void)
     _list.rowHeight = UITableViewAutomaticDimension;
     _list.estimatedRowHeight = 76;
     [_list registerClass:P17ItemCell.class forCellReuseIdentifier:@"item"];
+    [_list registerClass:P17SkeletonCell.class forCellReuseIdentifier:@"skeleton"];
     [_list registerClass:UITableViewCell.class forCellReuseIdentifier:@"plain"];
+    UILongPressGestureRecognizer *details = [[UILongPressGestureRecognizer alloc]
+        initWithTarget:self action:@selector(listLongPressed:)];
+    details.minimumPressDuration = 0.45;
+    [_list addGestureRecognizer:details];
     _list.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_list];
     [NSLayoutConstraint activateConstraints:@[
@@ -594,17 +685,31 @@ static NSString *P17DefaultHint(void)
     _searchField = launcher_field(P17L(@"搜创意工坊：mod 名 / 关键词", @"Search Workshop: mod name / keywords"), NO);
     _searchField.delegate = self;
     _searchField.returnKeyType = UIReturnKeySearch;
-    UIButton *search = launcher_button(P17L(@"搜索", @"Search"), NO, ^(UIButton *b) { [ws searchTapped:b page:1 append:NO]; });
-    UIStackView *searchRow = launcher_stack(@[_searchField, search], UILayoutConstraintAxisHorizontal, 8);
+    _searchField.clearButtonMode = UITextFieldViewModeWhileEditing;
+    _searchButton = launcher_button(P17L(@"搜索", @"Search"), NO, ^(UIButton *b) { [ws searchTapped:b page:1 append:NO]; });
+    _searchSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _searchSpinner.color = port17_accent();
+    _searchSpinner.hidesWhenStopped = YES;
+    [_searchSpinner.widthAnchor constraintEqualToConstant:20].active = YES;
+    [_searchSpinner.heightAnchor constraintEqualToConstant:20].active = YES;
+    UIStackView *searchRow = launcher_stack(@[_searchField, _searchButton, _searchSpinner], UILayoutConstraintAxisHorizontal, 8);
     UIButton *subs = launcher_small_button(P17L(@"我的订阅", @"My subscriptions"), ^(UIButton *b) { [ws subsTapped:b]; });
     UIButton *check = launcher_small_button(P17L(@"检查更新", @"Check updates"), ^(UIButton *b) { [ws checkTapped:b]; });
     _selectButton = launcher_small_button(P17L(@"全选", @"Select all"), ^(UIButton *b) { [ws selectTapped:b]; });
     UIStackView *tools = launcher_stack(@[subs, check, _selectButton], UILayoutConstraintAxisHorizontal, 8);
     tools.distribution = UIStackViewDistributionFillEqually;
     _downloadButton = launcher_button(P17L(@"下载 / 更新选中", @"Download / update selected"), YES, ^(UIButton *b) { [ws downloadTapped:b]; });
+    _cancelButton = launcher_small_button(P17L(@"取消", @"Cancel"), ^(UIButton *b) { [ws cancelDownloadTapped:b]; });
+    UIStackView *downloadRow = launcher_stack(@[_downloadButton, _cancelButton], UILayoutConstraintAxisHorizontal, 8);
+    downloadRow.alignment = UIStackViewAlignmentCenter;
+    _downloadProgress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleBar];
+    _downloadProgress.progressTintColor = port17_accent();
+    _downloadProgress.trackTintColor = [UIColor colorWithWhite:1 alpha:0.16];
+    _downloadProgress.hidden = YES;
     _statusLabel = launcher_label(12, UIFontWeightRegular, UIColor.secondaryLabelColor);
     _statusLabel.numberOfLines = 0;
-    UIStackView *workshop = launcher_stack(@[searchRow, tools, _downloadButton, _statusLabel], UILayoutConstraintAxisVertical, 10);
+    UIStackView *workshop = launcher_stack(@[searchRow, tools, downloadRow, _downloadProgress, _statusLabel],
+                                           UILayoutConstraintAxisVertical, 10);
     _workshopCard = launcher_card(workshop);
 
     UIStackView *column = launcher_stack(@[_noteCard, _steamCard, _workshopCard], UILayoutConstraintAxisVertical, 12);
@@ -626,6 +731,8 @@ static NSString *P17DefaultHint(void)
     _noteCard.hidden = ready;
     _steamCard.hidden = !ready;
     _workshopCard.hidden = !ready;
+    if (!ready)
+        [self.searchSpinner stopAnimating];
     [self sizeHeader];
     [self.list reloadData];
 }
@@ -650,6 +757,13 @@ static NSString *P17DefaultHint(void)
             (void)reply;
             if (error)
                 boot_log([NSString stringWithFormat:@"创意工坊：告诉托管侧语言时桥没接上（%@）", error]);
+        }];
+        return;
+    }
+    if (self.searchRequest) {
+        NSInteger generation = self.searchGeneration;
+        [bridge call:@"searchStatus" params:nil completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
+            [self applySearchReply:reply error:error generation:generation];
         }];
         return;
     }
@@ -715,6 +829,14 @@ static NSString *P17DefaultHint(void)
     self.busy = [reply[@"busy"] boolValue];
     if (reply[@"status"])
         self.managedStatus = P17Str(reply[@"status"]);
+    NSDictionary<NSString *, id> *download = reply[@"download"];
+    if ([download isKindOfClass:NSDictionary.class]) {
+        BOOL active = [download[@"active"] boolValue];
+        _downloadProgress.hidden = !active;
+        _downloadProgress.progress = (float)[download[@"progress"] doubleValue];
+    } else {
+        _downloadProgress.hidden = YES;
+    }
     if (self.wasBusy && !self.busy) {
         // 一批下载收工：Mods/ 变了（Mod 页重扫），报告取出来给人看
         launcher_mods_note_change();
@@ -780,10 +902,20 @@ static NSString *P17DefaultHint(void)
 
 - (void)updateButtons
 {
+    UIButtonConfiguration *searchConfig = _searchButton.configuration;
+    searchConfig.title = self.searchRequest ? P17L(@"取消", @"Cancel") : P17L(@"搜索", @"Search");
+    _searchButton.configuration = searchConfig;
+    _searchButton.enabled = YES;
+    if (self.searchRequest)
+        [_searchSpinner startAnimating];
+    else
+        [_searchSpinner stopAnimating];
     UIButtonConfiguration *config = _downloadButton.configuration;
     config.title = self.busy ? P17L(@"下载中……", @"Downloading…") : [NSString stringWithFormat:P17L(@"下载 / 更新选中（%ld）", @"Download / update selected (%ld)"), (long)self.chosen];
     _downloadButton.configuration = config;
     _downloadButton.enabled = self.chosen > 0 && !self.busy;
+    _cancelButton.hidden = !self.busy;
+    _cancelButton.enabled = self.busy;
     config = _selectButton.configuration;
     config.title = self.chosen > 0 ? P17L(@"全不选", @"Deselect all") : P17L(@"全选", @"Select all");
     _selectButton.configuration = config;
@@ -827,6 +959,59 @@ static NSString *P17DefaultHint(void)
     return NO;
 }
 
+- (BOOL)resultInstalled:(NSDictionary<NSString *, id> *)one
+{
+    NSString *identifier = P17Str(one[@"id"]);
+    for (NSDictionary<NSString *, id> *item in self.items) {
+        if ([P17Str(item[@"id"]) isEqualToString:identifier]) {
+            NSInteger state = [item[@"state"] integerValue];
+            return state == 1 || state == 3 || state == 7;
+        }
+    }
+    NSString *state = P17Str(one[@"state"]);
+    return [state isEqualToString:@"Installed"] || [state isEqualToString:@"Untracked"];
+}
+
+// 长按看完整信息；点行仍是老语义：加入下载列表。
+- (void)showResultDetail:(NSDictionary<NSString *, id> *)one
+{
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    [parts addObject:P17Str(one[@"desc"])];
+    long long size = [one[@"size"] longLongValue];
+    if (size > 0)
+        [parts addObject:[P17L(@"大小：", @"Size: ") stringByAppendingString:P17Size(size)]];
+    NSString *updated = P17Date([one[@"updated"] longLongValue]);
+    if (updated.length)
+        [parts addObject:[P17L(@"更新：", @"Updated: ") stringByAppendingString:updated]];
+    long long subs = [one[@"subs"] longLongValue];
+    if (subs > 0)
+        [parts addObject:[NSString stringWithFormat:P17L(@"订阅：%lld", @"Subscribers: %lld"), subs]];
+    NSString *required = P17Str(one[@"required"]);
+    if (required.length)
+        [parts addObject:[P17L(@"依赖 ID：", @"Required IDs: ") stringByAppendingString:required]];
+    [parts addObject:[P17L(@"创意工坊 ID：", @"Workshop ID: ") stringByAppendingString:P17Str(one[@"id"])]];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:P17Str(one[@"title"])
+                                                                    message:[parts componentsJoinedByString:@"\n\n"]
+                                                             preferredStyle:UIAlertControllerStyleAlert];
+    if (![self resultInstalled:one]) {
+        [alert addAction:[UIAlertAction actionWithTitle:P17L(@"加入下载列表", @"Add to download list") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            (void)a;
+            [self resultTapped:one];
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"关闭", @"Close") style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)listLongPressed:(UILongPressGestureRecognizer *)gesture
+{
+    if (gesture.state != UIGestureRecognizerStateBegan)
+        return;
+    NSIndexPath *path = [_list indexPathForRowAtPoint:[gesture locationInView:_list]];
+    if (path.section == P17SecResults && path.row < (NSInteger)self.results.count)
+        [self showResultDetail:self.results[(NSUInteger)path.row]];
+}
+
 // ---- 表 ----
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
@@ -841,7 +1026,9 @@ static NSString *P17DefaultHint(void)
 {
     (void)tableView;
     if (section == P17SecResults)
-        return (NSInteger)self.results.count + (self.moreResults ? 1 : 0);
+        return self.searchRequest && self.results.count == 0
+            ? 4
+            : (NSInteger)self.results.count + (self.searchRequest || self.moreResults ? 1 : 0);
     return self.items.count ? (NSInteger)self.items.count : 1;
 }
 
@@ -855,7 +1042,8 @@ static NSString *P17DefaultHint(void)
 {
     UILabel *label = launcher_label(13, UIFontWeightSemibold, UIColor.secondaryLabelColor);
     if (section == P17SecResults)
-        label.text = self.searchText.length
+        label.text = self.searchRequest ? P17L(@"正在搜索工坊……", @"Searching the Workshop…")
+        : self.searchText.length
             ? [NSString stringWithFormat:P17L(@"搜索「%@」的结果（%lu）", @"Results for “%@” (%lu)"), self.searchText, (unsigned long)self.results.count]
             : [NSString stringWithFormat:P17L(@"订阅最多的 mod（%lu）", @"Most subscribed mods (%lu)"), (unsigned long)self.results.count];
     else
@@ -872,10 +1060,24 @@ static NSString *P17DefaultHint(void)
     if (indexPath.section == P17SecResults) {
         NSUInteger row = (NSUInteger)indexPath.row;
         if (row >= self.results.count) {
+            if (self.searchRequest && self.results.count == 0) {
+                return [tableView dequeueReusableCellWithIdentifier:@"skeleton" forIndexPath:indexPath];
+            }
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"plain" forIndexPath:indexPath];
             cell.backgroundColor = UIColor.clearColor;
-            cell.textLabel.text = P17L(@"更多结果……", @"More results…");
-            cell.textLabel.textColor = port17_accent();
+            if (self.searchRequest) {
+                UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
+                    initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+                spinner.color = port17_accent();
+                [spinner startAnimating];
+                cell.accessoryView = spinner;
+                cell.textLabel.text = P17L(@"正在读取工坊结果……", @"Reading Workshop results…");
+                cell.textLabel.textColor = UIColor.secondaryLabelColor;
+            } else {
+                cell.accessoryView = nil;
+                cell.textLabel.text = P17L(@"更多结果……", @"More results…");
+                cell.textLabel.textColor = port17_accent();
+            }
             cell.accessoryType = UITableViewCellAccessoryNone;
             return cell;
         }
@@ -929,6 +1131,10 @@ static NSString *P17DefaultHint(void)
     cell.badge.textColor = state == 8 ? UIColor.systemRedColor : (state == 7 || state == 1) ? UIColor.systemGreenColor : port17_accent();
     cell.accessoryType = [item[@"selected"] boolValue] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     [cell showPreview:nil];
+    if (state == 4 || state == 5 || state == 6) {
+        cell.progress.hidden = NO;
+        cell.progress.progress = state == 4 ? 0 : state == 6 ? 1 : (float)[item[@"progress"] doubleValue];
+    }
     return cell;
 }
 
@@ -952,6 +1158,55 @@ static NSString *P17DefaultHint(void)
         return;
     NSString *op = [item[@"selected"] boolValue] ? @"unselect" : @"select";
     [P17Bridge.shared call:op params:@{@"ids": @[item[@"id"] ?: @""]} completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
+        if (!error)
+            [self applyItems:reply];
+    }];
+}
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    (void)tableView;
+    if (indexPath.section != P17SecList || self.items.count == 0)
+        return nil;
+    NSDictionary<NSString *, id> *item = self.items[(NSUInteger)indexPath.row];
+    NSInteger state = [item[@"state"] integerValue];
+    __weak P17SteamPageVC *ws = self;
+    NSString *identifier = P17Str(item[@"id"]);
+    if (state == 4 || state == 5 || state == 6) {
+        UIContextualAction *cancel = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+                                                                             title:P17L(@"取消", @"Cancel")
+                                                                           handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
+            (void)action; (void)view;
+            [P17Bridge.shared call:@"cancelItem" params:@{@"id": identifier} completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
+                if (!error)
+                    [ws applyItems:reply];
+            }];
+            done(YES);
+        }];
+        return [UISwipeActionsConfiguration configurationWithActions:@[cancel]];
+    }
+    if (state == 8) {
+        UIContextualAction *retry = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+                                                                            title:P17L(@"重试", @"Retry")
+                                                                          handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
+            (void)action; (void)view;
+            [P17Bridge.shared call:@"retry" params:@{@"id": identifier} completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
+                if (!error)
+                    [ws applyItems:reply];
+            }];
+            done(YES);
+        }];
+        retry.backgroundColor = port17_accent();
+        return [UISwipeActionsConfiguration configurationWithActions:@[retry]];
+    }
+    return nil;
+}
+
+- (void)cancelDownloadTapped:(UIButton *)sender
+{
+    (void)sender;
+    boot_log(@"创意工坊：取消整批下载");
+    [P17Bridge.shared call:@"cancelDownloads" params:nil completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
         if (!error)
             [self applyItems:reply];
     }];
@@ -1063,37 +1318,76 @@ static NSString *P17DefaultHint(void)
 - (void)searchTapped:(UIButton *)sender page:(NSInteger)page append:(BOOL)append
 {
     (void)sender;
+    if (self.searchRequest) {
+        [P17Bridge.shared call:@"cancelSearch" params:nil completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
+            [self applySearchReply:reply error:error generation:self.searchGeneration];
+        }];
+        return;
+    }
     if (append == NO)
         [self.view endEditing:YES];
     NSString *text = [_searchField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!append) {
         self.page = 1;
         self.searchText = text;
+        self.results = @[];
+        self.moreResults = NO;
+        self.searched = YES;
     } else {
         text = self.searchText ?: @"";
     }
+    self.searchGeneration++;
+    NSInteger generation = self.searchGeneration;
+    self.searchRequest = YES;
     self.localNote = P17L(@"正在搜索工坊……", @"Searching the Workshop…");
+    [self updateButtons];
+    if (!self.searched) {
+        self.searched = YES;
+        [self.list reloadData];
+    } else {
+        [self.list reloadSections:[NSIndexSet indexSetWithIndex:P17SecResults] withRowAnimation:UITableViewRowAnimationNone];
+    }
     [self showStatus];
-    [P17Bridge.shared call:@"search" params:@{@"text": text, @"page": @(page)} completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
-        NSArray *found = reply[@"results"];
-        if (error || ![reply[@"ok"] boolValue] || ![found isKindOfClass:NSArray.class]) {
-            self.localNote = [NSString stringWithFormat:P17L(@"搜索失败：%@", @"Search failed: %@"), error ?: P17Str(reply[@"error"])];
-            [self showStatus];
-            return;
-        }
-        self.page = page;
-        self.results = append ? [self.results arrayByAddingObjectsFromArray:found] : found;
-        self.moreResults = found.count >= 30;
-        if (!self.searched) {
-            self.searched = YES;
-            [self.list reloadData];
-        } else {
-            [self.list reloadSections:[NSIndexSet indexSetWithIndex:P17SecResults] withRowAnimation:UITableViewRowAnimationNone];
-        }
-        self.localNote = append ? nil : (found.count ? nil : P17L(@"没有搜到。换个关键词试试；留空点「搜索」是订阅最多的 mod。",
-                                                                 @"No results. Try different keywords; searching with no query lists the most subscribed mods."));
-        [self showStatus];
+    [P17Bridge.shared call:@"search" params:@{@"text": text, @"page": @(page), @"append": @(append)}
+                 completion:^(NSDictionary<NSString *, id> *reply, NSString *error) {
+        [self applySearchReply:reply error:error generation:generation];
     }];
+}
+
+// search / searchStatus 的共同出口：searching=true 只是任务还在跑；结果只认本轮 generation。
+- (void)applySearchReply:(NSDictionary<NSString *, id> *)reply error:(NSString *)error generation:(NSInteger)generation
+{
+    if (generation != self.searchGeneration)
+        return;
+    if (error || ![reply[@"ok"] boolValue]) {
+        self.searchRequest = NO;
+        self.moreResults = NO;
+        self.localNote = [NSString stringWithFormat:P17L(@"搜索失败：%@", @"Search failed: %@"), error ?: P17Str(reply[@"error"])];
+        [self updateButtons];
+        [self.list reloadSections:[NSIndexSet indexSetWithIndex:P17SecResults] withRowAnimation:UITableViewRowAnimationNone];
+        [self showStatus];
+        return;
+    }
+    if ([reply[@"searching"] boolValue]) {
+        self.localNote = P17L(@"正在搜索工坊……", @"Searching the Workshop…");
+        [self showStatus];
+        return;
+    }
+    NSArray *found = reply[@"results"];
+    if (![found isKindOfClass:NSArray.class]) {
+        [self applySearchReply:nil error:P17L(@"托管侧没有回结果列表", @"The managed side returned no result list") generation:generation];
+        return;
+    }
+    self.searchRequest = NO;
+    BOOL append = [reply[@"append"] boolValue];
+    self.page = [reply[@"page"] integerValue] ?: (append ? self.page : 1);
+    self.results = append ? [self.results arrayByAddingObjectsFromArray:found] : found;
+    self.moreResults = found.count >= 30;
+    [self updateButtons];
+    [self.list reloadSections:[NSIndexSet indexSetWithIndex:P17SecResults] withRowAnimation:UITableViewRowAnimationNone];
+    self.localNote = append ? nil : (found.count ? nil : P17L(@"没有搜到。换个关键词试试；留空点「搜索」是订阅最多的 mod。",
+                                                             @"No results. Try different keywords; searching with no query lists the most subscribed mods."));
+    [self showStatus];
 }
 
 - (void)resultTapped:(NSDictionary<NSString *, id> *)one
@@ -1128,7 +1422,7 @@ static NSString *P17DefaultHint(void)
     [self loadSubscriptions:sender automatic:NO];
 }
 
-// 有记住的登录时自动做一次；下载列表不清空，订阅条目并进去，过期的自动勾上。
+// 有记住的登录时自动做一次；下载列表不清空，订阅条目并进去，0.4.83 起不替玩家勾选。
 - (void)loadSubscriptions:(UIButton *)sender automatic:(BOOL)automatic
 {
     (void)sender;
