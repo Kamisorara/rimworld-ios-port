@@ -33,7 +33,8 @@ jobs:
           # c5 = 双JIT竞技场补丁（替换 jit-write-protect-ios.patch）
           # c12 = JIT26 协议（扫描 → brk 握手 + 提前分离，PLAN-JIT26.md）
           # c26 = waylithclr-corelib.patch stale IL2062 suppression removal
-          echo "key=runtime-ios-arm64-$PIN-c26" >> "$GITHUB_OUTPUT"
+          # c27 = loaderheap-data.patch (loader data outside the arena)
+          echo "key=runtime-ios-arm64-$PIN-c27" >> "$GITHUB_OUTPUT"
 
       - name: 查缓存
         id: cache

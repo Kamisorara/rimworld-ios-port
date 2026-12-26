@@ -1,0 +1,150 @@
+diff --git a/src/coreclr/inc/executableallocator.h b/src/coreclr/inc/executableallocator.h
+index 4b34fb57..50a46d24 100644
+--- a/src/coreclr/inc/executableallocator.h
++++ b/src/coreclr/inc/executableallocator.h
+@@ -107,6 +107,14 @@ private:
+     // Head of the linked list of currently mapped RW blocks
+     BlockRW* m_pFirstBlockRW = NULL;
+ 
++    // Port17: head of the linked list of blocks reserved by ReserveData outside
++    // the executable memory (offset is unused).
++    BlockRX* m_pFirstDataBlock = NULL;
++
++    // Port17: true if the address is in a block reserved by ReserveData. The
++    // caller holds m_CriticalSection.
++    bool IsInDataBlock(void* p, size_t size);
++
+     // Handle of the double mapped memory mapper
+     void *m_doubleMemoryMapperHandle = NULL;
+ 
+@@ -243,6 +251,11 @@ public:
+     // Reserve the specified amount of virtual address space for executable mapping.
+     void* Reserve(size_t size);
+ 
++    // Port17: reserve address space for data that never holds code. Where the executable
++    // memory is a fixed arena it comes from ordinary memory, so that the loader's data
++    // structures do not use the arena up. Commit and Release take it like any other block.
++    void* ReserveData(size_t size);
++
+     // Reserve the specified amount of virtual address space for executable mapping.
+     // The reserved range must be within the loAddress and hiAddress. If it is not
+     // possible to reserve memory in such range, the method returns NULL.
+diff --git a/src/coreclr/utilcode/executableallocator.cpp b/src/coreclr/utilcode/executableallocator.cpp
+index 1b563222..b106d15d 100644
+--- a/src/coreclr/utilcode/executableallocator.cpp
++++ b/src/coreclr/utilcode/executableallocator.cpp
+@@ -620,6 +620,19 @@ void ExecutableAllocator::ReleaseWorker(void* pRX, bool releaseTemplate)
+         }
+         else
+         {
++            // Port17: a block that ReserveData took from ordinary memory.
++            for (BlockRX** ppBlock = &m_pFirstDataBlock; *ppBlock != NULL; ppBlock = &((*ppBlock)->next))
++            {
++                if (pRX == (*ppBlock)->baseRX)
++                {
++                    BlockRX* pDataBlock = *ppBlock;
++                    *ppBlock = pDataBlock->next;
++                    delete pDataBlock;
++                    ClrVirtualFree(pRX, 0, MEM_RELEASE);
++                    return;
++                }
++            }
++
+             // The block was not found, which should never happen.
+             g_fatalErrorHandler(COR_E_EXECUTIONENGINE, W("The RX block to release was not found"));
+         }
+@@ -859,6 +872,65 @@ void* ExecutableAllocator::Reserve(size_t size)
+     return result;
+ }
+ 
++// Port17: on Apple arm64 the executable memory is one arena of a fixed size that cannot grow
++// (patches/dualjit-arena.patch). Upstream keeps the loader heaps' data next to the code, for the
++// speed of static field access only, and with double mapping that means inside the arena: type
++// and method descriptions took about 95 of its 124 MiB with a modded game. Nothing needs them
++// there: they are never executed, and the JIT does not assume on arm64 that they are in range.
++#if defined(TARGET_APPLE) && defined(TARGET_ARM64)
++#define PORT17_DATA_OUTSIDE_ARENA
++#endif
++
++void* ExecutableAllocator::ReserveData(size_t size)
++{
++    LIMITED_METHOD_CONTRACT;
++
++#ifdef PORT17_DATA_OUTSIDE_ARENA
++    if (IsDoubleMappingEnabled())
++    {
++        BlockRX* block = new (nothrow) BlockRX();
++        if (block == NULL)
++        {
++            return NULL;
++        }
++
++        void* result = ClrVirtualAlloc(NULL, size, MEM_RESERVE, PAGE_NOACCESS);
++        if (result == NULL)
++        {
++            delete block;
++            return NULL;
++        }
++
++        block->baseRX = result;
++        block->offset = 0;
++        block->size = size;
++
++        CRITSEC_Holder csh(m_CriticalSection);
++        block->next = m_pFirstDataBlock;
++        m_pFirstDataBlock = block;
++
++        return result;
++    }
++#endif // PORT17_DATA_OUTSIDE_ARENA
++
++    return Reserve(size);
++}
++
++bool ExecutableAllocator::IsInDataBlock(void* p, size_t size)
++{
++    LIMITED_METHOD_CONTRACT;
++
++    for (BlockRX* pBlock = m_pFirstDataBlock; pBlock != NULL; pBlock = pBlock->next)
++    {
++        if (p >= pBlock->baseRX && ((size_t)p + size) <= ((size_t)pBlock->baseRX + pBlock->size))
++        {
++            return true;
++        }
++    }
++
++    return false;
++}
++
+ // Reserve a block of executable memory at the specified virtual address. If it is not
+ // possible, the method returns NULL.
+ void* ExecutableAllocator::ReserveAt(void* baseAddressRX, size_t size)
+@@ -983,6 +1055,13 @@ void* ExecutableAllocator::MapRW(void* pRX, size_t size, CacheableMapping cacheM
+         }
+     }
+ 
++    // Port17: ordinary memory from ReserveData is writeable where it is. ExecutableWriterHolder
++    // does not call UnmapRW when both addresses are the same.
++    if (IsInDataBlock(pRX, size))
++    {
++        return pRX;
++    }
++
+     // The executable memory block was not found, so we cannot provide the writeable mapping.
+     g_fatalErrorHandler(COR_E_EXECUTIONENGINE, W("The RX block to map as RW was not found"));
+     return NULL;
+diff --git a/src/coreclr/utilcode/loaderheap.cpp b/src/coreclr/utilcode/loaderheap.cpp
+index 38748fd8..6846504d 100644
+--- a/src/coreclr/utilcode/loaderheap.cpp
++++ b/src/coreclr/utilcode/loaderheap.cpp
+@@ -211,7 +211,9 @@ BOOL UnlockedLoaderHeap::UnlockedReservePages(size_t dwSizeToCommit)
+ 
+         // Reserve the memory for even non-executable stuff close to the executable code, as it has profound effect
+         // on e.g. a static variable access performance.
+-        pData = (BYTE *)ExecutableAllocator::Instance()->Reserve(dwSizeToReserve);
++        // Port17: except where the executable memory is a fixed arena, see ReserveData.
++        pData = (BYTE *)(IsExecutable() ? ExecutableAllocator::Instance()->Reserve(dwSizeToReserve)
++                                        : ExecutableAllocator::Instance()->ReserveData(dwSizeToReserve));
+         if (pData == NULL)
+         {
+             _ASSERTE(!"Unable to reserve memory range for a loaderheap");

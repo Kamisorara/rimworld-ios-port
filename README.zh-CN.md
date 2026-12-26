@@ -37,7 +37,7 @@ Port17 是一个开源兼容层，让 **RimWorld 1.7** 的 Windows（Steam）版
 
 ## 工作原理
 
-- **运行时。** 自建的 .NET 11 混合运行时（`dotnet/runtime` v11.0.0）：CoreCLR，链接进了 RyuJIT 编译器，另带解释器。在此之上有两个源码补丁：[`patches/dualjit-arena.patch`](patches/dualjit-arena.patch) 让 JIT 从预先授予的内存竞技场里分配，[`patches/waylithclr-corelib.patch`](patches/waylithclr-corelib.patch) 重建引擎依赖的 `WaylithClr.*` 运行时开关。微软自家的 iOS 运行时只有解释器。
+- **运行时。** 自建的 .NET 11 混合运行时（`dotnet/runtime` v11.0.0）：CoreCLR，链接进了 RyuJIT 编译器，另带解释器。在此之上有三个源码补丁：[`patches/dualjit-arena.patch`](patches/dualjit-arena.patch) 让 JIT 从预先授予的内存竞技场里分配，[`patches/loaderheap-data.patch`](patches/loaderheap-data.patch) 让运行时自身的数据不占用竞技场，[`patches/waylithclr-corelib.patch`](patches/waylithclr-corelib.patch) 重建引擎依赖的 `WaylithClr.*` 运行时开关。微软自家的 iOS 运行时只有解释器。
 - **可执行内存。** 应用启动时发出 `brk` 请求。一个运行 [`probe/stikdebug/rw17-jit26.js`](probe/stikdebug/rw17-jit26.js) 的调试会话替它分配 128 MiB 的可执行内存竞技场（带一份可写别名），交出地址后分离；此后运行时都从这块竞技场分配。
 - **图形与音频。** 通过 MoltenVK 在 Metal 上跑 Vulkan。引擎的窗口和输入代码对接一个带 UIKit 后端的 GLFW 垫片（[`host/glfw/`](host/glfw/)）；音频走 Core Audio。
 - **设备内初始化。** 首次运行时用 Mono.Cecil 原地修补游戏自己的程序集（[`setup/`](setup/)）：机器类型、系统检测，以及一小批 iOS 上不存在的 API。不需要电脑端工具。
