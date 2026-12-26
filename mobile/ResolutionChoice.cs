@@ -32,6 +32,7 @@ namespace PortMobile
 		private static FieldInfo iosViewField, iosLayerField;
 		private static MethodInfo iosBoundsGetter, iosScaleGetter, iosSetScale, iosSetContentsScale, iosHandleLayout;
 		private static MethodInfo iosRectSizeGetter, iosSizeHeightGetter;
+		private static double fixedScale; // worked out at the first layout, then kept
 
 		/// <summary>The screen's pixels for one of the game's (the agent's "phone px"): 1 at the screen's own resolution.</summary>
 		public static float ToScreen
@@ -125,10 +126,7 @@ namespace PortMobile
 		private static void ApplyMobileRenderSize()
 		{
 			glfwAndroidViewSize(out int screenWidth, out int screenHeight);
-			// A missing mobile.txt should not leave a high-resolution iPad at its full panel size; an explicit
-			// renderHeight=0 still asks for the screen's own resolution.
-			int fallback = OperatingSystem.IsIOS() && screenHeight > 1200 ? 1080 : 0;
-			int height = Settings.Get("renderHeight", fallback);
+			int height = Settings.Get("renderHeight", 0);
 			if (screenWidth <= 0 || screenHeight <= 0 || height <= 0 || height >= screenHeight)
 			{
 				return;
@@ -224,14 +222,14 @@ namespace PortMobile
 			}
 		}
 
-		/// <summary>Prefix of IOSWindow.HandleLayout: the view's scale is the render height over its points.</summary>
+		/// <summary>Prefix of IOSWindow.HandleLayout: with mobile.txt's renderHeight, the view's scale is that height over its short side's points at the first layout.</summary>
 		public static void BeforeHandleLayout(object __instance)
 		{
 			if (__instance == null)
 			{
 				return;
 			}
-			int height = Settings.Get("renderHeight", OperatingSystem.IsIOS() ? 1080 : 0);
+			int height = Settings.Get("renderHeight", 0);
 			if (height > 0)
 			{
 				SetRenderScale(__instance, height);
@@ -253,13 +251,25 @@ namespace PortMobile
 			object bounds = iosBoundsGetter.Invoke(view, null);
 			object size = iosRectSizeGetter.Invoke(bounds, null);
 			double points = (double)iosSizeHeightGetter.Invoke(size, null);
+			// The short side, not the height: the same whichever way up the game starts.
+			MethodInfo width = AccessTools.PropertyGetter(iosSizeHeightGetter.DeclaringType, "Width");
+			if (width != null)
+			{
+				points = Math.Min(points, (double)width.Invoke(size, null));
+			}
 			if (points <= 0)
 			{
 				return;
 			}
 			double current = (double)iosScaleGetter.Invoke(view, null);
-			double wanted = height / points;
-			if (wanted <= 0 || wanted >= current - 0.001)
+			// Kept from then on: the interface is a fixed number of pixels, so a new scale after a turn or a fold
+			// would make it larger or smaller.
+			if (fixedScale <= 0)
+			{
+				fixedScale = Math.Min(height / points, current);
+			}
+			double wanted = fixedScale;
+			if (wanted <= 0 || Math.Abs(wanted - current) <= 0.001)
 			{
 				return;
 			}
