@@ -91,9 +91,12 @@ void append_log(const char *msg)
     // 比宿主侧只知道 rc 的粗粒度信息有用（成功路径只有这里有计数）。
     else if (strncmp(msg, "[setup] done: ", 14) == 0)
         status_store_set("setup_last", msg + 14);
-    boot_log([NSString stringWithUTF8String:msg]);
+    // Text that is not valid UTF-8 (a character cut in half by a fixed-size buffer) gives nil, and appendString:nil
+    // throws: read such a line as Latin-1, which takes any byte.
+    NSString *line = [NSString stringWithUTF8String:msg]
+        ?: [NSString stringWithCString:msg encoding:NSISOLatin1StringEncoding] ?: @"";
+    boot_log(line);
     // 缓冲在主线程长：引擎把 stdout 整个泵进来，只留尾部的量（port17-ui.log 有全文）。
-    NSString *line = [NSString stringWithUTF8String:msg];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (g_logBuffer == nil)
             g_logBuffer = [NSMutableString string];
