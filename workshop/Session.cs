@@ -54,6 +54,12 @@ namespace PortWorkshop
 		// window (Entry.StartPlaying), or switched by the window's checkbox (SetPlaying). No sign-in is asked for here.
 		private static volatile bool playing, playingDeclared;
 		private static readonly object playingGate = new object();
+		// Another session of the account (the PC's Steam client running any game, not just RimWorld) holds the one
+		// playing slot Steam gives an account: declaring then gets this session kicked (LoggedInElsewhere). The lease
+		// waits and declares once Steam reports the slot free; the workshop keeps using the connection meanwhile.
+		private static volatile bool otherSessionPlays;
+		private static uint otherSessionApp;
+		private static bool otherSessionAnnounced;
 		// Why the update check's sign-in did not come, for its line in the log.
 		private static volatile string refusal;
 		// Set when this side ends the connection (Stop, EndCheck): a window opened again before the end has come finds
@@ -477,6 +483,11 @@ namespace PortWorkshop
 			Log("signed off by Steam: " + callback.Result);
 			refusal = "signed off by Steam (" + callback.Result + ")";
 			playingDeclared = false;
+			if (callback.Result == EResult.LoggedInElsewhere)
+			{
+				// The kick means a declaration went out while another session played: the lease waits from here on.
+				otherSessionPlays = true;
+			}
 			State = SessionState.SignedOut;
 			Message = Texts.Say("Steam 让这次登录下线了（" + callback.Result + "）。", "Steam signed this session off (" + callback.Result + ").");
 		}
@@ -787,6 +798,8 @@ namespace PortWorkshop
 			}
 			else
 			{
+				otherSessionPlays = false;
+				otherSessionAnnounced = false;
 				ClearPlaying();
 				LetGo();
 			}
@@ -803,6 +816,17 @@ namespace PortWorkshop
 			{
 				if (!playing || !connected || State != SessionState.Online || playingDeclared)
 				{
+					return;
+				}
+				if (otherSessionPlays)
+				{
+					if (!otherSessionAnnounced)
+					{
+						otherSessionAnnounced = true;
+						Log("the playing lease waits: another session of the account plays app " + otherSessionApp + "; the workshop stays online");
+						Message = Texts.Say("另一台设备正在玩这个 Steam 账号的游戏（app " + otherSessionApp + "），“在 Steam 上计时”先让给它：工坊保持在线，对方停下后自动继续计时。",
+							"Another device is playing on this Steam account (app " + otherSessionApp + "); the playtime lease lets it. The workshop stays online and resumes when it exits.");
+					}
 					return;
 				}
 				var body = new CMsgClientGamesPlayed();
@@ -829,7 +853,7 @@ namespace PortWorkshop
 		}
 
 		/// <summary>
-		/// Steam's word on who plays: blocked while another session of the account plays (the PC's client with RimWorld started
+		/// Steam's word on who plays: blocked while another session of the account plays (the PC's client with any game
 		/// there, which then has the time), declared again once it is not, as long as the lease is on.
 		/// </summary>
 		private static void OnPlayingSession(SteamUser.PlayingSessionStateCallback callback)
@@ -841,9 +865,22 @@ namespace PortWorkshop
 					Log("playing blocked by another session (app " + callback.PlayingAppID + "), Steam counts that one");
 				}
 				playingDeclared = false;
+				otherSessionPlays = true;
+				otherSessionApp = callback.PlayingAppID;
+				if (playing)
+				{
+					DeclarePlaying();
+				}
 			}
 			else
 			{
+				if (otherSessionPlays)
+				{
+					Log("the other session stopped playing (app " + otherSessionApp + "); the playing lease declares again");
+				}
+				otherSessionPlays = false;
+				otherSessionAnnounced = false;
+				Message = "";
 				DeclarePlaying();
 			}
 		}
