@@ -332,8 +332,8 @@ namespace PortWorkshop
 			Rect playingRect = new Rect(rect.x, y, rect.width - 170f, 30f);
 			Widgets.CheckboxLabeled(playingRect, Texts.Say("在 Steam 上计时", "Count on Steam") + (Session.PlayingDeclared ? Texts.Say("（计时中）", " (counting)") : ""), ref playing);
 			TooltipHandler.TipRegion(playingRect, Texts.Say(
-				"开着时，游戏运行期间保持 Steam 登录并声明正在玩 RimWorld，Steam 按这个累计游戏时长；关掉就停。\n每次打开游戏都会用记住的登录自动开始，不用打开这个窗口。在电脑上用 Steam 启动 RimWorld 时，电脑那边计时，这边等它退出后再继续。",
-				"While on, the Steam session stays signed in for as long as the game runs and says the account is playing RimWorld, which is what Steam counts as playtime; off stops it.\nEvery launch starts it again with the remembered sign-in, without this window. With RimWorld started from Steam on a PC, that one has the time and this one continues once it exits."));
+				"开着时，游戏运行期间保持 Steam 登录并声明正在玩 RimWorld，Steam 按这个累计游戏时长；关掉就停。\n每次打开游戏都会用记住的登录自动开始，不用打开这个窗口。这个账号在别处玩任何游戏时（比如电脑 Steam 里开着别的游戏），时长归那一边，这边保持工坊在线、等它停下后自动继续计时。",
+				"While on, the Steam session stays signed in for as long as the game runs and says the account is playing RimWorld, which is what Steam counts as playtime; off stops it.\nEvery launch starts it again with the remembered sign-in, without this window. While any game of the account runs elsewhere (say, on the PC's Steam client), that one has the time; this one keeps the workshop online and continues once it exits."));
 			if (playing != Session.Playing)
 			{
 				Session.SetPlaying(playing);

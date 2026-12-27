@@ -1,5 +1,5 @@
 diff --git a/src/coreclr/inc/executableallocator.h b/src/coreclr/inc/executableallocator.h
-index 4b34fb57..50a46d24 100644
+index 4b34fb57be9..50a46d24c24 100644
 --- a/src/coreclr/inc/executableallocator.h
 +++ b/src/coreclr/inc/executableallocator.h
 @@ -107,6 +107,14 @@ private:
@@ -30,10 +30,62 @@ index 4b34fb57..50a46d24 100644
      // The reserved range must be within the loAddress and hiAddress. If it is not
      // possible to reserve memory in such range, the method returns NULL.
 diff --git a/src/coreclr/utilcode/executableallocator.cpp b/src/coreclr/utilcode/executableallocator.cpp
-index 1b563222..b106d15d 100644
+index 1b56322274c..8f95f9d73cb 100644
 --- a/src/coreclr/utilcode/executableallocator.cpp
 +++ b/src/coreclr/utilcode/executableallocator.cpp
-@@ -620,6 +620,19 @@ void ExecutableAllocator::ReleaseWorker(void* pRX, bool releaseTemplate)
+@@ -5,6 +5,26 @@
+ #include "executableallocator.h"
+ #include <configuration.h>
+ 
++// Port17: on Apple arm64 the executable memory is one arena of a fixed size that cannot grow
++// (patches/dualjit-arena.patch). Upstream keeps the loader heaps' data next to the code, for the
++// speed of static field access only, and with double mapping that means inside the arena: type
++// and method descriptions took about 95 of its 124 MiB with a modded game. Nothing needs them
++// there: they are never executed, and the JIT does not assume on arm64 that they are in range.
++#if defined(TARGET_APPLE) && defined(TARGET_ARM64)
++#define PORT17_DATA_OUTSIDE_ARENA
++#endif
++
++// Port17: [rw17-arena] usage telemetry (AllocateOffset / ReserveData / ReleaseWorker). The arena
++// backend consumes its offset space monotonically - released blocks go to a reuse list and the
++// offset is not reclaimed - so m_freeOffset is the high-water mark of what the JIT side claimed,
++// and exhausting it is exactly the OutOfMemoryException the fixed 128 MiB arena used to hit with
++// larger mod lists. Every arena reserve, every loader-data reserve and release, and the exhaustion
++// point print a "[rw17-arena] usage:" line, so a filling arena shows up in the log before it OOMs.
++#if defined(TARGET_APPLE) && defined(TARGET_ARM64)
++static volatile unsigned long s_port17DataReservedBytes;
++static volatile unsigned long s_port17DataBlocks;
++#endif
++
+ #if USE_LAZY_PREFERRED_RANGE
+ // Preferred region to allocate the code in.
+ BYTE * ExecutableAllocator::g_lazyPreferredRangeStart;
+@@ -508,6 +528,11 @@ bool ExecutableAllocator::AllocateOffset(size_t* pOffset, size_t size)
+ 
+     if (newFreeOffset > m_maxExecutableCodeSize)
+     {
++#ifdef PORT17_DATA_OUTSIDE_ARENA
++        fprintf(stderr,
++            "[rw17-arena] usage: ARENA EXHAUSTED: refusing %zu KiB; high-water %zu of %zu MiB\n",
++            size / 1024, (size_t)m_freeOffset / (1024 * 1024), (size_t)m_maxExecutableCodeSize / (1024 * 1024));
++#endif
+         return false;
+     }
+ 
+@@ -515,6 +540,12 @@ bool ExecutableAllocator::AllocateOffset(size_t* pOffset, size_t size)
+ 
+     *pOffset = offset;
+ 
++#ifdef PORT17_DATA_OUTSIDE_ARENA
++    fprintf(stderr,
++        "[rw17-arena] usage: arena reserve %zu KiB -> high-water %zu of %zu MiB (%zu%%)\n",
++        size / 1024, (size_t)m_freeOffset / (1024 * 1024), (size_t)m_maxExecutableCodeSize / (1024 * 1024),
++        m_maxExecutableCodeSize == 0 ? 0 : (size_t)(m_freeOffset * 100 / m_maxExecutableCodeSize));
++#endif
+     return true;
+ }
+ 
+@@ -620,6 +651,27 @@ void ExecutableAllocator::ReleaseWorker(void* pRX, bool releaseTemplate)
          }
          else
          {
@@ -46,6 +98,14 @@ index 1b563222..b106d15d 100644
 +                    *ppBlock = pDataBlock->next;
 +                    delete pDataBlock;
 +                    ClrVirtualFree(pRX, 0, MEM_RELEASE);
++                    s_port17DataReservedBytes = s_port17DataReservedBytes - pDataBlock->size;
++                    s_port17DataBlocks = s_port17DataBlocks - 1;
++#ifdef PORT17_DATA_OUTSIDE_ARENA
++                    fprintf(stderr,
++                        "[rw17-arena] usage: loader data released %zu KiB -> %zu MiB outside arena in %zu blocks\n",
++                        (size_t)pDataBlock->size / 1024, (size_t)s_port17DataReservedBytes / (1024 * 1024),
++                        (size_t)s_port17DataBlocks);
++#endif
 +                    return;
 +                }
 +            }
@@ -53,19 +113,10 @@ index 1b563222..b106d15d 100644
              // The block was not found, which should never happen.
              g_fatalErrorHandler(COR_E_EXECUTIONENGINE, W("The RX block to release was not found"));
          }
-@@ -859,6 +872,65 @@ void* ExecutableAllocator::Reserve(size_t size)
+@@ -859,6 +911,61 @@ void* ExecutableAllocator::Reserve(size_t size)
      return result;
  }
  
-+// Port17: on Apple arm64 the executable memory is one arena of a fixed size that cannot grow
-+// (patches/dualjit-arena.patch). Upstream keeps the loader heaps' data next to the code, for the
-+// speed of static field access only, and with double mapping that means inside the arena: type
-+// and method descriptions took about 95 of its 124 MiB with a modded game. Nothing needs them
-+// there: they are never executed, and the JIT does not assume on arm64 that they are in range.
-+#if defined(TARGET_APPLE) && defined(TARGET_ARM64)
-+#define PORT17_DATA_OUTSIDE_ARENA
-+#endif
-+
 +void* ExecutableAllocator::ReserveData(size_t size)
 +{
 +    LIMITED_METHOD_CONTRACT;
@@ -93,6 +144,11 @@ index 1b563222..b106d15d 100644
 +        CRITSEC_Holder csh(m_CriticalSection);
 +        block->next = m_pFirstDataBlock;
 +        m_pFirstDataBlock = block;
++        s_port17DataReservedBytes = s_port17DataReservedBytes + size;
++        s_port17DataBlocks = s_port17DataBlocks + 1;
++        fprintf(stderr,
++            "[rw17-arena] usage: loader data reserve %zu KiB -> %zu MiB outside arena in %zu blocks\n",
++            size / 1024, (size_t)s_port17DataReservedBytes / (1024 * 1024), (size_t)s_port17DataBlocks);
 +
 +        return result;
 +    }
@@ -119,7 +175,7 @@ index 1b563222..b106d15d 100644
  // Reserve a block of executable memory at the specified virtual address. If it is not
  // possible, the method returns NULL.
  void* ExecutableAllocator::ReserveAt(void* baseAddressRX, size_t size)
-@@ -983,6 +1055,13 @@ void* ExecutableAllocator::MapRW(void* pRX, size_t size, CacheableMapping cacheM
+@@ -983,6 +1090,13 @@ void* ExecutableAllocator::MapRW(void* pRX, size_t size, CacheableMapping cacheM
          }
      }
  
@@ -134,7 +190,7 @@ index 1b563222..b106d15d 100644
      g_fatalErrorHandler(COR_E_EXECUTIONENGINE, W("The RX block to map as RW was not found"));
      return NULL;
 diff --git a/src/coreclr/utilcode/loaderheap.cpp b/src/coreclr/utilcode/loaderheap.cpp
-index 38748fd8..6846504d 100644
+index 38748fd8d73..6846504d92c 100644
 --- a/src/coreclr/utilcode/loaderheap.cpp
 +++ b/src/coreclr/utilcode/loaderheap.cpp
 @@ -211,7 +211,9 @@ BOOL UnlockedLoaderHeap::UnlockedReservePages(size_t dwSizeToCommit)
