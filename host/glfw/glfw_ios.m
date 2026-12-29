@@ -1088,9 +1088,9 @@ API int glfwAndroidPickFiles(int folder)
         char staging[1024], state[1024];
         pick_paths(staging, sizeof staging, state, sizeof state);
         BOOL wantsFolder = picker.wantsFolder;
-        // clang: a block cannot refer to a declaration with an array type (the stack buffer pick_paths
-        // filled); hand it the pointer instead.
-        const char* stagingPath = staging;
+        // The block runs after this function has returned: it must not point into the stack buffer pick_paths
+        // filled. An NSString is retained by the block.
+        NSString* stagingPath = [NSString stringWithUTF8String:staging];
         dispatch_async(dispatch_get_main_queue(), ^{
             @autoreleasepool {
         UIDocumentPickerViewController* sheet = nil;
@@ -1106,7 +1106,7 @@ API int glfwAndroidPickFiles(int folder)
         sheet.allowsMultipleSelection = !wantsFolder;
         UIViewController* root = pick_root_controller();
         log_line("mod picker: %s, root %s, staging %s", wantsFolder ? "folder" : "zip/save files",
-                 root ? [NSStringFromClass(root.class) UTF8String] : "(none)", stagingPath);
+                 root ? [NSStringFromClass(root.class) UTF8String] : "(none)", stagingPath.UTF8String);
         if (!root)
         {
             [sheet release];
