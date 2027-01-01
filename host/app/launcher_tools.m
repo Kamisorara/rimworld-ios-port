@@ -199,8 +199,6 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
 
 @implementation CloudSaveCell
 
-- (void)updateAction;
-
 @synthesize operationActive = _operationActive;
 
 - (void)actionTapped
