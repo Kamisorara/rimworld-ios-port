@@ -330,7 +330,7 @@ static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), v
         if ([op isEqualToString:@"cloudStatus"]) {
             ws.status.text = ws.notice ?: done ?: P17L(@"对比完成。", @"Comparison finished.");
             ws.notice = nil;
-            [ws scroll setContentOffset:CGPointZero animated:YES];
+            [ws.scroll setContentOffset:CGPointZero animated:YES];
         }
         else {
             ws.notice = done;
