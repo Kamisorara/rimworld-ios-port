@@ -42,6 +42,15 @@ namespace PortWorkshop
 		private static bool busy;
 		private static string message = "";
 		private static byte[] key;
+		private static readonly HashSet<string> uploadContentHeaders = new(StringComparer.OrdinalIgnoreCase)
+		{
+			"Content-Disposition", "Content-Encoding", "Content-Language", "Content-Location",
+			"Content-MD5", "Content-Range", "Content-Type", "Expires", "Last-Modified",
+		};
+		private static readonly HashSet<string> uploadIgnoredHeaders = new(StringComparer.OrdinalIgnoreCase)
+		{
+			"Connection", "Content-Length", "Expect", "Host", "Transfer-Encoding",
+		};
 
 		private sealed class CloudFile
 		{
@@ -234,7 +243,7 @@ namespace PortWorkshop
 				List<CloudFile> cloudFiles = EnumerateSaves();
 				List<LocalFile> wanted = Names(req);
 				var conflicts = new List<string>();
-				var uploaded = new List<string>();
+				var toUpload = new List<LocalFile>();
 				var skipped = new List<string>();
 				string backup = null;
 				foreach (LocalFile local in wanted)
@@ -251,18 +260,7 @@ namespace PortWorkshop
 						skipped.Add(local.Name);
 						continue;
 					}
-					SetMessage(Texts.Say("正在上传：", "Uploading: ") + local.Name);
-					if (remote != null)
-					{
-						if (backup == null)
-						{
-							backup = BackupFolder;
-						}
-						byte[] old = await Download(remote.Name);
-						File.WriteAllBytes(Path.Combine(backup, Path.GetFileName(remote.Name)), old);
-					}
-					await Upload(local);
-					uploaded.Add(local.Name);
+					toUpload.Add(local);
 				}
 				if (!force && conflicts.Count > 0)
 				{
@@ -277,13 +275,68 @@ namespace PortWorkshop
 					}
 					return reply.Append("]}").ToString();
 				}
+
+				// Download the versions being replaced before opening the batch, so a slow backup cannot
+				// hold the upload batch open while Steam is waiting for blocks.
+				Dictionary<string, CloudFile> remoteByName = cloudFiles.ToDictionary(f => f.Name, StringComparer.Ordinal);
+				foreach (LocalFile local in toUpload)
+				{
+					string remoteName = CloudName(local.Name);
+					if (!remoteByName.TryGetValue(remoteName, out CloudFile remote))
+					{
+						continue;
+					}
+					SetMessage(Texts.Say("正在上传：", "Uploading: ") + local.Name);
+					if (backup == null)
+					{
+						backup = BackupFolder;
+					}
+					byte[] old = await Download(remote.Name);
+					File.WriteAllBytes(Path.Combine(backup, Path.GetFileName(remote.Name)), old);
+				}
+
+				int uploadedCount = await Upload(toUpload);
 				SetMessage(Texts.Say("上传完成。", "Push finished."));
+				WorkshopLog.Write("cloud: pushed " + uploadedCount + ", skipped " + skipped.Count +
+					(backup == null ? "" : ", backup " + backup));
 				return Texts.Say(
-					"已上传 " + uploaded.Count + " 个存档" + (skipped.Count > 0 ? "，跳过 " + skipped.Count + " 个相同的存档" : "") +
+					"已上传 " + uploadedCount + " 个存档" + (skipped.Count > 0 ? "，跳过 " + skipped.Count + " 个相同的存档" : "") +
 					(backup != null ? "；被覆盖的云端旧版先下载到 Port17 私有目录的 cloud-backups。" : "。"),
-					"Uploaded " + uploaded.Count + " save(s)" + (skipped.Count > 0 ? "; skipped " + skipped.Count + " identical save(s)" : "") +
+					"Uploaded " + uploadedCount + " save(s)" + (skipped.Count > 0 ? "; skipped " + skipped.Count + " identical save(s)" : "") +
 					(backup != null ? ". Replaced cloud versions were downloaded into Port17's private cloud-backups folder first." : "."));
 			}, req);
+		}
+
+		private static async Task<int> Upload(List<LocalFile> locals)
+		{
+			if (locals.Count == 0)
+			{
+				return 0;
+			}
+			// Open one batch for the whole push and always close it: a leaked pending batch makes the next
+			// BeginAppUploadBatch return TooManyPending.
+			ulong batch = await BeginBatch(locals.Select(local => CloudName(local.Name)));
+			bool succeeded = false;
+			{
+				try
+				{
+					int uploaded = 0;
+					for (int index = 0; index < locals.Count; index++)
+					{
+						SetMessage(Texts.Say("正在上传：", "Uploading: ") + locals[index].Name);
+						WorkshopLog.Write("cloud: upload item " + (index + 1) + "/" + locals.Count + ": " + locals[index].Name +
+							" local " + locals[index].Size);
+						await UploadFile(locals[index], batch);
+						uploaded++;
+					}
+					succeeded = true;
+					return uploaded;
+				}
+				finally
+				{
+					await CompleteBatch(batch, succeeded ? EResult.OK : EResult.Fail);
+				}
+			}
 		}
 
 		private static string Run(Func<Task<string>> work, Dictionary<string, object> req)
@@ -528,13 +581,12 @@ namespace PortWorkshop
 				BaseName(remoteName);
 		}
 
-		private static async Task Upload(LocalFile local)
+		private static async Task UploadFile(LocalFile local, ulong batch)
 		{
 			string localPath = Path.Combine(SavesFolder, local.Name);
 			byte[] plain = File.ReadAllBytes(localPath);
 			byte[] data = Encrypt(plain);
 			string remoteName = CloudName(local.Name);
-			ulong batch = await BeginBatch(remoteName);
 			var request = new CCloud_ClientBeginFileUpload_Request
 			{
 				appid = Session.App,
@@ -557,39 +609,102 @@ namespace PortWorkshop
 			{
 				throw new InvalidOperationException(Texts.Say("Steam 要求另一种加密通道，这版先不覆盖该云端文件。", "Steam asked for another encryption mode; this version does not overwrite that cloud file."));
 			}
-			foreach (ClientCloudFileUploadBlockDetails block in begin.Body.block_requests)
+			WorkshopLog.Write("cloud: upload channel " + local.Name + ": encrypted " + data.Length +
+				", raw " + plain.Length + ", blocks " + begin.Body.block_requests.Count);
+			bool sent = false;
+			try
 			{
-				int start = (int)Math.Min(block.block_offset, (ulong)data.Length);
-				int length = Math.Min((int)block.block_length, data.Length - start);
-				byte[] body = block.explicit_body_data ?? data.Skip(start).Take(length).ToArray();
-				HttpMethod method = block.http_method == 1 ? HttpMethod.Get
-					: block.http_method == 2 ? HttpMethod.Head
-					: block.http_method == 3 ? HttpMethod.Post
-					: block.http_method == 4 ? HttpMethod.Put
-					: block.http_method == 5 ? HttpMethod.Delete
-					: HttpMethod.Put;
-				await Http(new HttpRequestMessage(method, Url(block.url_host, block.url_path, block.use_https)), block.request_headers, body);
+				for (int index = 0; index < begin.Body.block_requests.Count; index++)
+				{
+					ClientCloudFileUploadBlockDetails block = begin.Body.block_requests[index];
+					ulong offset = block.block_offset;
+					uint length = block.block_length;
+					if (block.explicit_body_data != null)
+					{
+						if (block.explicit_body_data.Length != length)
+						{
+							throw new InvalidDataException("Steam upload block " + index + " explicit body is " +
+								block.explicit_body_data.Length + " bytes but expects " + length);
+						}
+					}
+					else if (offset > (ulong)data.Length || (ulong)length > (ulong)data.Length - offset)
+					{
+						throw new InvalidDataException("Steam upload block " + index + " wants bytes " + offset + "+" + length +
+							" outside the " + data.Length + "-byte body");
+					}
+
+					byte[] body = block.explicit_body_data ?? data.Skip((int)offset).Take((int)length).ToArray();
+					HttpMethod method = block.http_method == 1 ? HttpMethod.Get
+						: block.http_method == 2 ? HttpMethod.Head
+						: block.http_method == 3 ? HttpMethod.Post
+						: block.http_method == 4 ? HttpMethod.Put
+						: block.http_method == 5 ? HttpMethod.Delete
+						: HttpMethod.Put;
+					WorkshopLog.Write("cloud: upload block " + (index + 1) + "/" + begin.Body.block_requests.Count +
+						": " + method.Method + " " + offset + "+" + length + " to " + block.url_host +
+						(block.use_https ? " https" : " http") + " explicit " + (block.explicit_body_data != null ? "yes" : "no") +
+						" headers " + block.request_headers.Count);
+					byte[] response = await Http(new HttpRequestMessage(method, Url(block.url_host, block.url_path, block.use_https)),
+						block.request_headers, body);
+					sent = true;
+					WorkshopLog.Write("cloud: upload block done " + (index + 1) + "/" + begin.Body.block_requests.Count +
+						": response " + response.Length);
+				}
+				await CommitUpload(remoteName, Sha1(plain), true);
 			}
-			var commit = Session.CloudService.ClientCommitFileUpload(new CCloud_ClientCommitFileUpload_Request
+			catch (Exception)
 			{
-				transfer_succeeded = true,
-				appid = Session.App,
-				file_sha = Sha1(plain),
-				filename = remoteName,
-			}).ToTask().GetAwaiter().GetResult();
-			if (commit.Result != EResult.OK || !commit.Body.file_committed)
-			{
-				throw new Exception(Texts.Say("Steam 没有确认云文件提交：", "Steam did not confirm the cloud upload: ") + commit.Result);
+				if (sent)
+				{
+					await CommitUpload(remoteName, Sha1(plain), false);
+				}
+				throw;
 			}
-			await Session.CloudService.CompleteAppUploadBatchBlocking(new CCloud_CompleteAppUploadBatch_Request
-			{
-				appid = Session.App,
-				batch_id = batch,
-				batch_eresult = (uint)EResult.OK,
-			}).ToTask();
 		}
 
-		private static async Task<ulong> BeginBatch(string remoteName)
+		private static async Task CommitUpload(string remoteName, byte[] sha, bool success)
+		{
+			var request = new CCloud_ClientCommitFileUpload_Request
+			{
+				transfer_succeeded = success,
+				appid = Session.App,
+				file_sha = sha,
+				filename = remoteName,
+			};
+			var response = await Session.CloudService.ClientCommitFileUpload(request).ToTask();
+			if (success)
+			{
+				if (response.Result != EResult.OK || !response.Body.file_committed)
+				{
+					throw new Exception(Texts.Say("Steam 没有确认云文件提交：", "Steam did not confirm the cloud upload: ") + response.Result);
+				}
+				WorkshopLog.Write("cloud: upload committed " + BaseName(remoteName));
+			}
+			else
+			{
+				WorkshopLog.Write("cloud: upload failure commit " + BaseName(remoteName) + ": " + response.Result);
+			}
+		}
+
+		private static async Task CompleteBatch(ulong batch, EResult result)
+		{
+			try
+			{
+				await Session.CloudService.CompleteAppUploadBatchBlocking(new CCloud_CompleteAppUploadBatch_Request
+				{
+					appid = Session.App,
+					batch_id = batch,
+					batch_eresult = (uint)result,
+				}).ToTask();
+				WorkshopLog.Write("cloud: upload batch complete " + batch + ": " + result);
+			}
+			catch (Exception e)
+			{
+				WorkshopLog.Write("cloud: upload batch complete " + batch + " failed: " + e.Message);
+			}
+		}
+
+		private static async Task<ulong> BeginBatch(IEnumerable<string> remoteNames)
 		{
 			var request = new CCloud_BeginAppUploadBatch_Request
 			{
@@ -597,7 +712,10 @@ namespace PortWorkshop
 				machine_name = OperatingSystem.IsIOS() ? "Port17-iOS" : "Port17",
 				client_id = 0,
 			};
-			request.files_to_upload.Add(remoteName);
+			foreach (string remoteName in remoteNames)
+			{
+				request.files_to_upload.Add(remoteName);
+			}
 			var response = Session.CloudService.BeginAppUploadBatch(request).ToTask().GetAwaiter().GetResult();
 			if (response.Result != EResult.OK || response.Body.batch_id == 0)
 			{
@@ -675,11 +793,25 @@ namespace PortWorkshop
 
 		private static async Task<byte[]> Http(HttpRequestMessage request, IEnumerable<ClientCloudFileUploadBlockDetails.HTTPHeaders> headers, byte[] body)
 		{
+			// ByteArrayContent owns Content-Length. Steam's block list can also carry entity headers; those
+			// belong on HttpContent.Headers, not HttpRequestMessage.Headers, or the CDN can reject the write.
+			request.Content = new ByteArrayContent(body);
 			foreach (var header in headers)
 			{
-				request.Headers.TryAddWithoutValidation(header.name, header.value);
+				string name = header.name ?? "";
+				if (uploadIgnoredHeaders.Contains(name))
+				{
+					continue;
+				}
+				if (uploadContentHeaders.Contains(name))
+				{
+					request.Content.Headers.TryAddWithoutValidation(name, header.value);
+				}
+				else
+				{
+					request.Headers.TryAddWithoutValidation(name, header.value);
+				}
 			}
-			request.Content = new ByteArrayContent(body);
 			using (HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead))
 			{
 				byte[] data = await response.Content.ReadAsByteArrayAsync();
