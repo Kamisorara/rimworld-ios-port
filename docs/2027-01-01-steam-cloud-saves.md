@@ -1,10 +1,11 @@
-# Steam Cloud Saves (0.4.96, 2027-01-01)
+# Steam Cloud Saves (0.4.97, 2027-01-01)
 
 ## Interface
 
 - Tools page: "Steam Cloud saves" opens a scrollable glass-card page with compare, pull all, and push
-  all. Each save card shows phone/cloud size and time, a state badge, and a pull or push action;
-  selective transfers use the existing `names` bridge argument.
+  all. Each card keeps a fixed information/action grid: save title, phone/cloud size and time on the
+  left; state badge and pull/push action in a fixed-width right column. Selective transfers use the
+  existing `names` bridge argument.
 - Launcher bridge ops: `cloudStatus`, `cloudPull`, and `cloudPush`. `cloudPush` first answers
   `needsForce=true` when a same-named cloud save has a different SHA; the native page asks before
   retrying with `force=true`.
@@ -34,13 +35,15 @@ the engine's path once, without replacing a file already there.
 
 - Enumerate: `Cloud.EnumerateUserFiles#1`.
 - Download: `Cloud.ClientFileDownload#1`, then HTTP GET from the returned object URL.
-- The HTTP body is decoded explicitly by response `Content-Encoding`, with a gzip magic-number
-  fallback. `HttpClient` does not silently transport-decompress it first, so compressed bytes are not
-  mistaken for save or AES-container bytes.
+- `HttpClient` does not silently transport-decompress the response. The body is decoded by response
+  `Content-Encoding` so ordinary HTTP compression cannot hide the cloud payload.
+- Steam can store the cloud object as a single-entry ZIP. When `raw_file_size` differs from
+  `file_size` and the payload starts with `PK\3\4`, unpack the first real ZIP entry before
+  decryption/verification.
 - Upload: `Cloud.BeginAppUploadBatch#1`, `Cloud.ClientBeginFileUpload#1`, HTTP block uploads,
   `Cloud.ClientCommitFileUpload#1`, and `Cloud.CompleteAppUploadBatchBlocking#1`.
-- Download SHA-256 is verified against the response. Plain objects are accepted only when their SHA
-  matches; otherwise the client-side encrypted container is used.
+- Download SHA-1 is verified against the response. Plain objects are accepted only when their SHA-1
+  matches; otherwise the client-side encrypted container is used. Uploads also send SHA-1.
 - The workshop log records the cloud page count, matching save count, selected pull count, target folder,
   and pulled/skipped totals. Download records HTTP/stored/raw byte counts, encryption flag, and SHA.
   When no returned cloud name matches RimWorld's saves, the first twelve cloud paths are logged so a
@@ -69,7 +72,9 @@ that upload is refused rather than guessing.
 RimWorld's local Steam remote cache at `userdata/<account>/294100/remotecache.vdf` has save entries
 such as `Ludeon Studios/RimWorld by Ludeon Studios/Saves/Autosave-1.rws`, which fixes the cloud
 prefix. The matching files in `userdata/<account>/294100/ac/...` are plain RimWorld saves whose byte
-sizes match `remotecache.vdf`; they start with UTF-8 BOM plus XML. The DST mobile reverse notes in
+sizes and SHA-1 values match `remotecache.vdf`; they start with UTF-8 BOM plus XML. The 0.4.96
+device log shows Steam serves the same object as 2,158,833 stored bytes with `raw_file_size` 13,148,574
+and SHA-1 `71abfb92...77f7e`. The DST mobile reverse notes in
 `DST_MOBIOLE_PC/docs/DSTM_STEAM_KLEI_ACCOUNT.md` show the
 same `Cloud.*#1` client protocol and backup-then-replace shape; this implementation is RimWorld's
 own mapping and does not copy DST save formats.

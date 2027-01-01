@@ -175,6 +175,7 @@ static NSString *CloudDate(long long unix);
 static UIButton *CloudToolbarButton(NSString *title, NSString *symbol, void (^tap)(UIButton *button));
 static UIButton *CloudRowButton(NSString *title, NSString *symbol, UIColor *color, BOOL enabled, void (^tap)(UIButton *button));
 static UIView *CloudBadge(NSString *title, UIColor *color);
+static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
 static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), void (^push)(NSString *name));
 
 @interface LauncherCloudVC : UIViewController
@@ -424,6 +425,7 @@ static UIButton *CloudToolbarButton(NSString *title, NSString *symbol, void (^ta
     configuration.baseBackgroundColor = [UIColor colorWithWhite:1 alpha:0.13];
     configuration.baseForegroundColor = UIColor.whiteColor;
     configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    configuration.buttonSize = UIButtonConfigurationSizeSmall;
     configuration.contentInsets = NSDirectionalEdgeInsetsMake(10, 12, 10, 12);
     configuration.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *attributes) {
         NSMutableDictionary *updated = [attributes mutableCopy];
@@ -462,7 +464,7 @@ static UIButton *CloudRowButton(NSString *title, NSString *symbol, UIColor *colo
 
 static UIView *CloudBadge(NSString *title, UIColor *color)
 {
-    UILabel *label = launcher_label(11, UIFontWeightSemibold, color);
+    UILabel *label = launcher_label(10, UIFontWeightSemibold, color);
     label.text = title;
     label.textAlignment = NSTextAlignmentCenter;
     label.translatesAutoresizingMaskIntoConstraints = NO;
@@ -476,11 +478,32 @@ static UIView *CloudBadge(NSString *title, UIColor *color)
     [NSLayoutConstraint activateConstraints:@[
         [label.topAnchor constraintEqualToAnchor:badge.topAnchor constant:4],
         [label.bottomAnchor constraintEqualToAnchor:badge.bottomAnchor constant:-4],
-        [label.leadingAnchor constraintEqualToAnchor:badge.leadingAnchor constant:8],
-        [label.trailingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:-8],
+        [label.leadingAnchor constraintEqualToAnchor:badge.leadingAnchor constant:7],
+        [label.trailingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:-7],
     ]];
-    [badge.heightAnchor constraintGreaterThanOrEqualToConstant:23].active = YES;
+    [badge.heightAnchor constraintGreaterThanOrEqualToConstant:21].active = YES;
     return badge;
+}
+
+static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date)
+{
+    UILabel *kind = launcher_label(10, UIFontWeightSemibold, UIColor.tertiaryLabelColor);
+    kind.text = label;
+    UILabel *size = launcher_label(12, UIFontWeightSemibold, UIColor.labelColor);
+    size.text = value;
+    UILabel *time = launcher_label(11, UIFontWeightRegular, UIColor.secondaryLabelColor);
+    time.text = date;
+    time.textAlignment = NSTextAlignmentRight;
+    time.lineBreakMode = NSLineBreakByTruncatingTail;
+    time.adjustsFontSizeToFitWidth = YES;
+    time.minimumScaleFactor = 0.8;
+    UIStackView *row = launcher_stack(@[kind, size, time], UILayoutConstraintAxisHorizontal, 6);
+    row.alignment = UIStackViewAlignmentCenter;
+    [kind setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [kind setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [size setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [size setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    return row;
 }
 
 static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), void (^push)(NSString *name))
@@ -489,13 +512,16 @@ static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), v
     NSString *state = CloudString(file[@"state"]);
     UILabel *title = launcher_label(15, UIFontWeightSemibold, UIColor.labelColor);
     title.text = name;
-    UILabel *local = launcher_label(12, UIFontWeightRegular, UIColor.secondaryLabelColor);
-    local.text = [NSString stringWithFormat:P17L(@"手机 %@ · %@", @"Phone %@ · %@"),
-                  CloudSize([file[@"localSize"] longLongValue]), CloudDate([file[@"localTime"] longLongValue])];
-    UILabel *cloud = launcher_label(12, UIFontWeightRegular, UIColor.secondaryLabelColor);
-    cloud.text = [NSString stringWithFormat:P17L(@"云端 %@ · %@", @"Cloud %@ · %@"),
-                  CloudSize([file[@"cloudSize"] longLongValue]), CloudDate([file[@"cloudTime"] longLongValue])];
-    UIStackView *text = launcher_stack(@[title, local, cloud], UILayoutConstraintAxisVertical, 3);
+    title.lineBreakMode = NSLineBreakByTruncatingTail;
+    title.adjustsFontSizeToFitWidth = YES;
+    title.minimumScaleFactor = 0.85;
+    UIView *local = CloudMetaLine(P17L(@"手机", @"Phone"),
+                                  CloudSize([file[@"localSize"] longLongValue]),
+                                  CloudDate([file[@"localTime"] longLongValue]));
+    UIView *cloud = CloudMetaLine(P17L(@"云端", @"Cloud"),
+                                  CloudSize([file[@"cloudSize"] longLongValue]),
+                                  CloudDate([file[@"cloudTime"] longLongValue]));
+    UIStackView *text = launcher_stack(@[title, local, cloud], UILayoutConstraintAxisVertical, 5);
 
     BOOL pullable = [state isEqualToString:@"cloudOnly"] || [state isEqualToString:@"cloudNewer"];
     BOOL pushable = [state isEqualToString:@"localOnly"] || [state isEqualToString:@"localNewer"];
@@ -519,10 +545,15 @@ static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), v
     [action setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 
     UIView *badge = CloudBadge(CloudStateTitle(file[@"state"]), CloudStateColor(file[@"state"]));
-    UIStackView *row = launcher_stack(@[text, badge, action], UILayoutConstraintAxisHorizontal, 10);
-    row.alignment = UIStackViewAlignmentCenter;
+    UIStackView *side = launcher_stack(@[badge, action], UILayoutConstraintAxisVertical, 7);
+    side.alignment = UIStackViewAlignmentCenter;
+    [side.widthAnchor constraintEqualToConstant:88].active = YES;
+    UIStackView *row = launcher_stack(@[text, side], UILayoutConstraintAxisHorizontal, 12);
+    row.alignment = UIStackViewAlignmentTop;
     [text setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [badge setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [text setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    [side setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [side setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     return launcher_card(row);
 }
 

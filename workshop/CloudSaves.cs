@@ -459,7 +459,7 @@ namespace PortWorkshop
 				", stored " + body.file_size + ", raw " + body.raw_file_size +
 				", encrypted " + (body.encrypted ? "yes" : "no") + ", sha " + Hex(body.sha_file));
 			data = DecodeCloudBody(data, body, remoteName);
-			if (body.sha_file != null && body.sha_file.Length > 0 && !Sha256(data).SequenceEqual(body.sha_file))
+			if (body.sha_file != null && body.sha_file.Length > 0 && !Sha1(data).SequenceEqual(body.sha_file))
 			{
 				throw new InvalidDataException(Texts.Say("云端存档校验失败：", "The cloud save failed verification: ") + remoteName);
 			}
@@ -468,14 +468,18 @@ namespace PortWorkshop
 
 		private static byte[] DecodeCloudBody(byte[] data, CCloud_ClientFileDownload_Response body, string remoteName)
 		{
-			if (body.sha_file != null && body.sha_file.Length > 0 && Sha256(data).SequenceEqual(body.sha_file))
+			if (body.sha_file != null && body.sha_file.Length > 0 && Sha1(data).SequenceEqual(body.sha_file))
 			{
 				return data;
 			}
 			try
 			{
-				byte[] decoded = body.encrypted ? Decrypt(data) : GzipIfCompressed(data);
-				if (body.sha_file != null && body.sha_file.Length > 0 && !Sha256(decoded).SequenceEqual(body.sha_file))
+				byte[] decoded = CloudContainer(data, body.raw_file_size);
+				if (body.encrypted)
+				{
+					decoded = Decrypt(decoded);
+				}
+				if (body.sha_file != null && body.sha_file.Length > 0 && !Sha1(decoded).SequenceEqual(body.sha_file))
 				{
 					throw new InvalidDataException(DecodeError(data, body, remoteName, "sha mismatch"));
 				}
@@ -488,19 +492,32 @@ namespace PortWorkshop
 			}
 		}
 
-		private static byte[] GzipIfCompressed(byte[] data)
+		private static byte[] CloudContainer(byte[] data, uint rawFileSize)
 		{
-			if (data.Length < 2 || data[0] != 0x1f || data[1] != 0x8b)
+			if (rawFileSize == 0 || data.Length == rawFileSize || !IsZip(data))
 			{
 				return data;
 			}
 			using (var input = new MemoryStream(data))
-			using (var gzip = new GZipStream(input, CompressionMode.Decompress))
-			using (var output = new MemoryStream())
+			using (var archive = new ZipArchive(input, ZipArchiveMode.Read))
 			{
-				gzip.CopyTo(output);
-				return output.ToArray();
+				ZipArchiveEntry entry = archive.Entries.FirstOrDefault(e => e.Name.Length > 0);
+				if (entry == null)
+				{
+					throw new InvalidDataException("the ZIP container has no file entry");
+				}
+				using (Stream zip = entry.Open())
+				using (var output = new MemoryStream())
+				{
+					zip.CopyTo(output);
+					return output.ToArray();
+				}
 			}
+		}
+
+		private static bool IsZip(byte[] data)
+		{
+			return data.Length >= 4 && data[0] == 0x50 && data[1] == 0x4b && data[2] == 0x03 && data[3] == 0x04;
 		}
 
 		private static string DecodeError(byte[] data, CCloud_ClientFileDownload_Response body, string remoteName, string kind)
@@ -523,7 +540,7 @@ namespace PortWorkshop
 				appid = Session.App,
 				file_size = (uint)data.Length,
 				raw_file_size = (uint)plain.Length,
-				file_sha = Sha256(plain),
+				file_sha = Sha1(plain),
 				time_stamp = (ulong)Unix(File.GetLastWriteTimeUtc(localPath)),
 				filename = remoteName,
 				platforms_to_sync = uint.MaxValue,
@@ -557,7 +574,7 @@ namespace PortWorkshop
 			{
 				transfer_succeeded = true,
 				appid = Session.App,
-				file_sha = Sha256(plain),
+				file_sha = Sha1(plain),
 				filename = remoteName,
 			}).ToTask().GetAwaiter().GetResult();
 			if (commit.Result != EResult.OK || !commit.Body.file_committed)
@@ -725,7 +742,7 @@ namespace PortWorkshop
 		private static string FileSha(string file)
 		{
 			using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
-			using (var sha = SHA256.Create())
+			using (var sha = SHA1.Create())
 			{
 				return Convert.ToHexString(sha.ComputeHash(stream)).ToLowerInvariant();
 			}
@@ -736,9 +753,9 @@ namespace PortWorkshop
 			return (sha ?? "").Trim().ToLowerInvariant();
 		}
 
-		private static byte[] Sha256(byte[] data)
+		private static byte[] Sha1(byte[] data)
 		{
-			using (var sha = SHA256.Create())
+			using (var sha = SHA1.Create())
 			{
 				return sha.ComputeHash(data);
 			}
