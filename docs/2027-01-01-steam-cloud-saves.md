@@ -15,10 +15,13 @@ RimWorld's Windows Auto-Cloud names omit the `LocalLow` root. The mobile mapping
 
 ```text
 phone: <engine Documents>/AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios/Saves/<save>.rws
-cloud: Ludeon Studios/RimWorld by Ludeon Studios/Saves/<save>.rws
+cloud: %WinAppDataLocalLow%Ludeon Studios/RimWorld by Ludeon Studios/Saves/<save>.rws
 ```
 
-The list only treats files under that prefix and ending in `.rws` as saves.
+The list only treats files under that prefixed token path and ending in `.rws` as saves. A bare
+`Ludeon Studios/...` name remains accepted when reading old objects, but new uploads use Steam's
+Windows token form. The 0.4.94 device log and `userdata/<account>/294100/remotecache.vdf` both
+show the `%WinAppDataLocalLow%` prefix.
 
 The engine's wrapper can put its Documents under Port17's `Documents/Data/Application/...`; deriving the
 saves root from `AppContext.BaseDirectory` follows that wrapper. 0.4.93 used Port17's outer Documents and

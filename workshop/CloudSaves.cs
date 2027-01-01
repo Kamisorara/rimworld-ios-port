@@ -22,7 +22,10 @@ namespace PortWorkshop
 	/// </summary>
 	internal static class CloudSaves
 	{
-		private const string SavePrefix = "Ludeon Studios/RimWorld by Ludeon Studios/Saves/";
+		// Steam stores RimWorld's Windows Auto-Cloud paths with the platform root token. The 0.4.94 device log
+		// proved the real names begin with "%WinAppDataLocalLow%", not with the path under that root.
+		private const string SavePrefix = "%WinAppDataLocalLow%Ludeon Studios/RimWorld by Ludeon Studios/Saves/";
+		private const string LegacySavePrefix = "Ludeon Studios/RimWorld by Ludeon Studios/Saves/";
 
 		private static readonly HttpClient http = new HttpClient { Timeout = TimeSpan.FromMinutes(20) };
 		private static readonly object gate = new object();
@@ -342,7 +345,8 @@ namespace PortWorkshop
 
 		private static bool SaveFile(string name)
 		{
-			return name.StartsWith(SavePrefix, StringComparison.Ordinal) && name.EndsWith(".rws", StringComparison.OrdinalIgnoreCase);
+			return (name.StartsWith(SavePrefix, StringComparison.Ordinal) || name.StartsWith(LegacySavePrefix, StringComparison.Ordinal)) &&
+				name.EndsWith(".rws", StringComparison.OrdinalIgnoreCase);
 		}
 
 		private static List<CloudFile> EnumerateSaves()
