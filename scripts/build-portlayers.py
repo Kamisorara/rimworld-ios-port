@@ -166,7 +166,7 @@ WORKSHOP_REFS_RT = ["System.Runtime", "System.Console", "System.Collections", "S
     "System.IO.Compression.ZipFile", "System.Security.Cryptography", "System.Text.RegularExpressions",
     "System.Runtime.InteropServices", "System.Memory", "System.Private.Uri"]
 WORKSHOP_GAME_REFS = ["Assembly-CSharp", "UnityStubs"]
-WORKSHOP_SRCS = ["Downloads.cs", "Session.cs", "Updates.cs", "WorkshopWindow.cs", "WorkshopLog.cs", "Launcher.cs"]
+WORKSHOP_SRCS = ["CloudSaves.cs", "Downloads.cs", "Session.cs", "Updates.cs", "WorkshopWindow.cs", "WorkshopLog.cs", "Launcher.cs"]
 # (包 id, 版本, nupkg SHA256, nupkg 内路径)——与 build-ipa.sh fetch_workshop_dll 的同一份
 WORKSHOP_NUGET = [
     ("steamkit2", "3.4.0", "cd90b5ac507c4eba3ee3439b62b8a5dab17d687dc51dfc81202b69f6c8643153", "lib/net10.0/SteamKit2.dll"),

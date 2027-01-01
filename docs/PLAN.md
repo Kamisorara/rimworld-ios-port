@@ -1,7 +1,8 @@
 # 移植计划与决策记录
 
-## 当前状态（2026-12-29，一百二十八轮 / 0.4.92 PR #7 文件选择器闪退修复）
+## 当前状态（2027-01-01，一百二十九轮 / 0.4.93 Steam 云存档测试包待 CI 与真机）
 
+- **一百二十九轮（0.4.93）已实现 Steam 云存档手动接口，待 CI / 真机**：工具页新增「Steam 云存档」，走同一启动器桥到 `PortWorkshop.Launcher` 的 `cloudStatus` / `cloudPull` / `cloudPush`；云端文件名按 RimWorld AutoCloud 映射到 `Documents/AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios/Saves/*.rws`。SteamKit2 3.4 的内部 `Cloud` 服务做枚举 / 下载 / 上传批次，账号级密钥按「首块 AES-256-ECB 存 IV、正文 AES-256-CBC + PKCS7」解封；拉取覆盖本地前、上传覆盖云端前都先下载/复制备份到私有 `cloud-backups`。上传发现云端同名且 SHA 不同必须二次确认；云传输中启动器 close 只收尾不转交。设计与协议见 [2027-01-01-steam-cloud-saves.md](2027-01-01-steam-cloud-saves.md)。托管层本地反编译核对；原生 ObjC 还没过 macOS CI，包未出。
 - **0.4.92 已合 main、CI 全绿，待真机、未发 Release**：PR #7（J7mbo）修「Mods → 导入 mod / 存档时选择器弹出前闪退」——`glfw_ios.m` 的 block 不再捕获栈上的 staging 指针，`append_log` 对非法 UTF-8 兜底；PR 经 API 合入（`1a6b626`），测试分支 `test/pr7-mod-picker` 并入 main（`09b9bc2`）。发布候选 IPA 在 `test_work/releases/0.4.92/main/`，SHA256 `38B2291C…BAD92`。**注意 runtime 不是 0.4.88 / 0.4.89 真机过的 c28 原件**：m1 回归 12-27 缓存未命中后重编并覆盖了 Release 资产（源码与补丁零差异，UUID `76394EDF…`），0.4.92 起每个包都带它；真机要连同 runtime 面一起看，清单见一百二十八轮。README 当前版本仍指 v0.4.89。
 - **0.4.79 真机初裁：本体过**：0.4.79 集成包装载、地图操作、保存读档、回主菜单正常；CoreAudio 初始化成功且用户确认蓝牙耳机能听到内容，#2 可按音频结果通过。#3/#4/#5 本轮没有被对应场景实际触发，仍待专项裁决。
 - **0.4.80 CI 已绿，待真机**：创意工坊页有记住登录时自动连 Steam、在线后自动读订阅；订阅 / 已装 / 详情读取改后台任务并交给 `items` 轮询；Mod 页拖动只在内存调序、完成或离开时一次写盘，自动排序挪后台线程。m2 run [51872574555](https://github.com/Kamisorara/rimworld-ios-port/actions/runs/51872574555) 绿，IPA 与哈希见 0.4.80 包落位；真机清单见一百一十八轮。

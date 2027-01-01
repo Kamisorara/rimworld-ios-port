@@ -196,6 +196,14 @@ NSString *launcher_steam_account(void)
     return nil;
 }
 
+// The Tools page's cloud-save page uses the same bridge as the Workshop page. Keeping the entry point here
+// avoids exposing P17Bridge (and its serial queue) to another translation unit.
+void launcher_cloud_call(NSString *op, NSDictionary<NSString *, id> *params,
+                         void (^done)(NSDictionary<NSString *, id> *reply, NSString *error))
+{
+    [P17Bridge.shared call:op params:params completion:done];
+}
+
 // ---- 小件 ----
 
 static NSString *P17Str(id value)

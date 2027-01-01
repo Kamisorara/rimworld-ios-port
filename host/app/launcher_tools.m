@@ -167,6 +167,208 @@ UIViewController *launcher_make_tools_page(LauncherVC *root)
     return page;
 }
 
+static NSString *CloudString(id value);
+static NSString *CloudState(id value);
+static NSString *CloudSize(long long bytes);
+static NSString *CloudDate(long long unix);
+
+@interface LauncherCloudVC : UIViewController
+@property (strong, nonatomic) UILabel *status;
+@property (strong, nonatomic) UITextView *textView;
+@property (strong, nonatomic) UIButton *refresh;
+@property (strong, nonatomic) UIButton *pull;
+@property (strong, nonatomic) UIButton *push;
+@property (nonatomic) BOOL working;
+@end
+
+@implementation LauncherCloudVC
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    __weak LauncherCloudVC *wsc = self;
+    self.title = P17L(@"Steam 云存档", @"Steam Cloud saves");
+    self.view.backgroundColor = UIColor.blackColor;
+
+    _status = launcher_label(13, UIFontWeightSemibold, UIColor.secondaryLabelColor);
+    _status.numberOfLines = 0;
+    _textView = [UITextView new];
+    _textView.editable = NO;
+    _textView.selectable = YES;
+    _textView.backgroundColor = UIColor.blackColor;
+    _textView.textColor = [UIColor colorWithWhite:0.92 alpha:1];
+    _textView.font = [UIFont systemFontOfSize:13];
+    _textView.alwaysBounceVertical = YES;
+    _refresh = launcher_button(P17L(@"对比", @"Compare"), NO, ^(UIButton *b) { [wsc run:@"cloudStatus" params:nil forcePush:NO]; });
+    _pull = launcher_button(P17L(@"拉取全部", @"Pull all"), NO, ^(UIButton *b) { [wsc confirmPull]; });
+    _push = launcher_button(P17L(@"上传全部", @"Push all"), NO, ^(UIButton *b) { [wsc pushAll:NO]; });
+
+    UIStackView *buttons = launcher_stack(@[_refresh, _pull, _push], UILayoutConstraintAxisHorizontal, 8);
+    buttons.distribution = UIStackViewDistributionFillEqually;
+    UIStackView *col = launcher_stack(@[_status, buttons, _textView], UILayoutConstraintAxisVertical, 12);
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [self.view addSubview:col];
+    col.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [col.topAnchor constraintEqualToAnchor:safe.topAnchor constant:12],
+        [col.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:16],
+        [col.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [col.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-12],
+    ]];
+    [_textView.heightAnchor constraintGreaterThanOrEqualToConstant:220].active = YES;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
+                                                                                           target:self action:@selector(closeTapped)];
+}
+
+- (void)viewWillAppear:(BOOL)animated
+{
+    [super viewWillAppear:animated];
+    [self run:@"cloudStatus" params:nil forcePush:NO];
+}
+
+- (void)closeTapped
+{
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)setWorking:(BOOL)working
+{
+    _working = working;
+    _refresh.enabled = !working;
+    _pull.enabled = !working;
+    _push.enabled = !working;
+    _refresh.alpha = working ? 0.5 : 1;
+    _pull.alpha = working ? 0.5 : 1;
+    _push.alpha = working ? 0.5 : 1;
+}
+
+- (void)confirmPull
+{
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:P17L(@"拉取 Steam 云存档？", @"Pull Steam Cloud saves?")
+        message:P17L(@"会用云端版本覆盖手机上的同名存档。被覆盖的本地文件会先备份。", @"Cloud versions replace same-named saves on the phone. Replaced local files are backed up first.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:P17L(@"拉取", @"Pull") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [self run:@"cloudPull" params:nil forcePush:NO];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)pushAll:(BOOL)force
+{
+    [self run:@"cloudPush" params:@{ @"force": @(force) } forcePush:force];
+}
+
+- (void)run:(NSString *)op params:(NSDictionary<NSString *, id> *)params forcePush:(BOOL)force
+{
+    (void)force;
+    if (self.working)
+        return;
+    self.working = YES;
+    self.status.text = op;
+    __weak LauncherCloudVC *ws = self;
+    launcher_cloud_call(op, params, ^(NSDictionary<NSString *, id> *reply, NSString *error) {
+        ws.working = NO;
+        if (error != nil) {
+            ws.status.text = error;
+            launcher_alert(ws, P17L(@"云存档操作失败", @"The cloud-save operation failed"), error);
+            return;
+        }
+        if (![reply[@"ok"] boolValue]) {
+            NSString *message = reply[@"error"] ?: P17L(@"托管侧没有给出原因", @"The managed side gave no reason");
+            ws.status.text = message;
+            launcher_alert(ws, P17L(@"云存档操作失败", @"The cloud-save operation failed"), message);
+            return;
+        }
+        if ([reply[@"needsForce"] boolValue]) {
+            NSArray *conflicts = reply[@"conflicts"] ?: @[];
+            NSString *detail = [NSString stringWithFormat:P17L(@"云端有 %lu 个同名存档和手机不一样。覆盖前会把云端旧版下载备份。", @"%lu same-named cloud saves differ from the phone. The old cloud versions are backed up before they are replaced."), (unsigned long)conflicts.count];
+            UIAlertController *confirm = [UIAlertController alertControllerWithTitle:P17L(@"覆盖云端存档？", @"Replace cloud saves?")
+                message:detail preferredStyle:UIAlertControllerStyleAlert];
+            [confirm addAction:[UIAlertAction actionWithTitle:P17L(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+            [confirm addAction:[UIAlertAction actionWithTitle:P17L(@"覆盖", @"Replace") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+                [ws pushAll:YES];
+            }]];
+            [ws presentViewController:confirm animated:YES completion:nil];
+            return;
+        }
+        ws.status.text = reply[@"result"] ?: reply[@"message"] ?: @"";
+        ws.textView.text = [ws summary:reply];
+        if (ws.textView.text.length > 0) {
+            NSRange end = { ws.textView.text.length - 1, 1 };
+            [ws.textView scrollRangeToVisible:end];
+        }
+    });
+}
+
+- (NSString *)summary:(NSDictionary<NSString *, id> *)reply
+{
+    NSMutableString *out = [NSMutableString string];
+    NSString *message = reply[@"message"];
+    NSString *result = reply[@"result"];
+    if ([message isKindOfClass:NSString.class] && message.length > 0)
+        [out appendFormat:@"%@\n", message];
+    if ([result isKindOfClass:NSString.class] && result.length > 0)
+        [out appendFormat:@"%@\n\n", result];
+    NSArray *files = reply[@"files"];
+    if (![files isKindOfClass:NSArray.class])
+        return out;
+    for (NSDictionary *file in files) {
+        if (![file isKindOfClass:NSDictionary.class])
+            continue;
+        [out appendFormat:@"%@  %@\n", CloudString(file[@"name"]), CloudState(file[@"state"])];
+        [out appendFormat:@"   %@ %@ · %@\n", P17L(@"本地", @"local"), CloudSize([file[@"localSize"] longLongValue]), CloudDate([file[@"localTime"] longLongValue])];
+        [out appendFormat:@"   %@ %@ · %@\n\n", P17L(@"云端", @"cloud"), CloudSize([file[@"cloudSize"] longLongValue]), CloudDate([file[@"cloudTime"] longLongValue])];
+    }
+    return out;
+}
+
+static NSString *CloudString(id value)
+{
+    if ([value isKindOfClass:NSString.class])
+        return value;
+    return value ? [value description] : @"";
+}
+
+static NSString *CloudState(id value)
+{
+    NSString *state = CloudString(value);
+    if ([state isEqualToString:@"cloudOnly"])
+        return P17L(@"只在云端", @"cloud only");
+    if ([state isEqualToString:@"localOnly"])
+        return P17L(@"只在手机", @"phone only");
+    if ([state isEqualToString:@"same"])
+        return P17L(@"相同", @"same");
+    if ([state isEqualToString:@"cloudNewer"])
+        return P17L(@"云端较新", @"cloud newer");
+    if ([state isEqualToString:@"localNewer"])
+        return P17L(@"手机较新", @"phone newer");
+    return state;
+}
+
+static NSString *CloudSize(long long bytes)
+{
+    if (bytes <= 0)
+        return @"-";
+    if (bytes >= 1048576)
+        return [NSString stringWithFormat:@"%.1f MB", bytes / 1048576.0];
+    if (bytes >= 1024)
+        return [NSString stringWithFormat:@"%.0f KB", bytes / 1024.0];
+    return [NSString stringWithFormat:@"%lld B", bytes];
+}
+
+static NSString *CloudDate(long long unix)
+{
+    if (unix <= 0)
+        return @"-";
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateFormat = @"yyyy-MM-dd HH:mm";
+    formatter.timeZone = [NSTimeZone localTimeZone];
+    return [formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:unix]];
+}
+
+@end
+
 @implementation LauncherToolsPageVC
 
 - (void)viewDidLoad
@@ -183,7 +385,10 @@ UIViewController *launcher_make_tools_page(LauncherVC *root)
     UIButton *logBtn = launcher_button(P17L(@"查看日志", @"View logs"), NO, ^(UIButton *b) { [ws logTapped:b]; });
     UIButton *jitBtn = launcher_button(P17L(@"JIT 脚本", @"JIT script"), NO, ^(UIButton *b) { [ws jitScriptTapped:b]; });
     UIStackView *buttons1 = launcher_stack(@[importBtn, exportBtn], UILayoutConstraintAxisHorizontal, 8);
-    UIStackView *buttons2 = launcher_stack(@[logBtn, jitBtn], UILayoutConstraintAxisHorizontal, 8);
+    UIButton *cloudBtn = launcher_button(P17L(@"Steam 云存档", @"Steam Cloud saves"), NO, ^(UIButton *b) { [ws cloudTapped:b]; });
+    UIStackView *buttons2 = launcher_stack(@[cloudBtn, logBtn], UILayoutConstraintAxisHorizontal, 8);
+    UIStackView *buttons3 = launcher_stack(@[jitBtn], UILayoutConstraintAxisHorizontal, 0);
+    buttons3.distribution = UIStackViewDistributionFillEqually;
     buttons1.distribution = UIStackViewDistributionFillEqually;
     buttons2.distribution = UIStackViewDistributionFillEqually;
 
@@ -207,7 +412,7 @@ UIViewController *launcher_make_tools_page(LauncherVC *root)
 
     _about = launcher_label(12, UIFontWeightRegular, UIColor.tertiaryLabelColor);
 
-    UIStackView *col = launcher_stack(@[section, buttons1, buttons2, languageRow, firstRow, diagRow, _about], UILayoutConstraintAxisVertical, 12);
+    UIStackView *col = launcher_stack(@[section, buttons1, buttons2, buttons3, languageRow, firstRow, diagRow, _about], UILayoutConstraintAxisVertical, 12);
     launcher_page_scroll(self, col, 620);
 }
 
@@ -409,6 +614,16 @@ UIViewController *launcher_make_tools_page(LauncherVC *root)
     LauncherLogVC *logVC = [[LauncherLogVC alloc] init];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:logVC];
     nav.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)cloudTapped:(UIButton *)sender
+{
+    (void)sender;
+    LauncherCloudVC *cloud = [[LauncherCloudVC alloc] init];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:cloud];
+    nav.modalPresentationStyle = UIModalPresentationFullScreen;
+    nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     [self presentViewController:nav animated:YES completion:nil];
 }
 

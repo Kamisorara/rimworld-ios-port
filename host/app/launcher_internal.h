@@ -48,6 +48,8 @@ BOOL launcher_clr_spent_by_setup(void);            // setup 用掉了本进程�
 @end
 void launcher_home_refresh(void);        // 刷启动页的状态卡片（页不在时什么都不做）
 NSString *launcher_steam_account(void);  // Steam 记住的登录账号（launcher_steam.m 读私有文件；没有 nil）
+void launcher_cloud_call(NSString *op, NSDictionary<NSString *, id> *params,
+                         void (^done)(NSDictionary<NSString *, id> *reply, NSString *error));
 // 首页要的是实况：正在连接 / 需确认 / 已登录 / 未登录。colorOut 可以传 nil。
 NSString *launcher_steam_live_status(UIColor **colorOut);
 // 容器出现后启动 1 秒轮询；有记住的登录时也会自动连接。

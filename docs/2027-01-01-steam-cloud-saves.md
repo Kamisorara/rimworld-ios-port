@@ -1,0 +1,56 @@
+# Steam Cloud Saves (0.4.93, 2027-01-01)
+
+## Interface
+
+- Tools page: "Steam Cloud saves" opens a full-screen page with compare, pull all, and push all.
+- Launcher bridge ops: `cloudStatus`, `cloudPull`, and `cloudPush`. `cloudPush` first answers
+  `needsForce=true` when a same-named cloud save has a different SHA; the native page asks before
+  retrying with `force=true`.
+- Operations use the existing SteamKit2 sign-in. If no remembered sign-in can go online, the reply
+  points the player to the Steam page instead of asking for a password inside the transfer.
+
+## Mapping
+
+RimWorld's Windows Auto-Cloud names omit the `LocalLow` root. The mobile mapping is therefore:
+
+```text
+phone: <HOME>/Documents/AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios/Saves/<save>.rws
+cloud: Ludeon Studios/RimWorld by Ludeon Studios/Saves/<save>.rws
+```
+
+The list only treats files under that prefix and ending in `.rws` as saves.
+
+## Transfer
+
+- Enumerate: `Cloud.EnumerateUserFiles#1`.
+- Download: `Cloud.ClientFileDownload#1`, then HTTP GET from the returned object URL.
+- Upload: `Cloud.BeginAppUploadBatch#1`, `Cloud.ClientBeginFileUpload#1`, HTTP block uploads,
+  `Cloud.ClientCommitFileUpload#1`, and `Cloud.CompleteAppUploadBatchBlocking#1`.
+- Download SHA-256 is verified against the response. Plain objects are accepted only when their SHA
+  matches; otherwise the client-side encrypted container is used.
+
+## Encryption
+
+`Cloud.GetClientEncryptionKey#1` returns the account's 32-byte key. The observed container is:
+
+1. 16-byte CBC IV, encrypted with AES-256-ECB under the same key;
+2. remaining body, AES-256-CBC with PKCS7 padding and that decrypted IV.
+
+Upload encrypts in reverse with a fresh random IV. Steam's request can still demand another mode;
+that upload is refused rather than guessing.
+
+## Safety
+
+- Pull replaces local saves only after an explicit confirmation. A changed local save is copied to
+  `Library/Application Support/Port17/steam/cloud-backups/<UTC timestamp>/`.
+- Push downloads the old cloud object before replacing it and backs it up in the same folder.
+- Identical files are skipped instead of rewritten.
+- While a cloud transfer runs, `Launcher.close` returns busy and keeps the bridge open until it ends.
+
+## Evidence
+
+RimWorld's local Steam remote cache at `userdata/<account>/294100/remotecache.vdf` has save entries
+such as `Ludeon Studios/RimWorld by Ludeon Studios/Saves/Autosave-1.rws`, which fixes the cloud
+prefix. The DST mobile reverse notes in `DST_MOBIOLE_PC/docs/DSTM_STEAM_KLEI_ACCOUNT.md` show the
+same `Cloud.*#1` client protocol and backup-then-replace shape; this implementation is RimWorld's
+own mapping and does not copy DST save formats.

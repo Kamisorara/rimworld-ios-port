@@ -125,6 +125,12 @@ namespace PortWorkshop
 						return SearchStatus();
 					case "report":
 						return Report();
+					case "cloudStatus":
+						return CloudSaves.Status(req);
+					case "cloudPull":
+						return CloudSaves.Pull(req);
+					case "cloudPush":
+						return CloudSaves.Push(req);
 					default:
 						return Fail("unknown op: " + op);
 				}
@@ -239,12 +245,12 @@ namespace PortWorkshop
 		private static string Close()
 		{
 			PortMobile.ModInstall.LauncherClosing();
-			if (!Downloads.Busy)
+			if (!Downloads.Busy && !CloudSaves.Busy)
 			{
 				Session.Stop();
 			}
-			WorkshopLog.Write("launcher closed; a download goes on: " + Downloads.Busy);
-			return "{\"ok\":true,\"busy\":" + (Downloads.Busy ? "true" : "false") + "}";
+			WorkshopLog.Write("launcher closed; a transfer goes on: download " + Downloads.Busy + ", cloud " + CloudSaves.Busy);
+			return "{\"ok\":true,\"busy\":" + (Downloads.Busy || CloudSaves.Busy ? "true" : "false") + "}";
 		}
 
 		// ---- the list ----
@@ -316,7 +322,7 @@ namespace PortWorkshop
 		}
 
 		/// <summary>An id as the launcher sends it: a string, or a number (ids are below 2^53, so a double holds one).</summary>
-		private static string Id(object value)
+		internal static string Id(object value)
 		{
 			return value is double d ? ((ulong)d).ToString(CultureInfo.InvariantCulture) : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
 		}
@@ -498,7 +504,7 @@ namespace PortWorkshop
 
 		// ---- request fields and JSON ----
 
-		private static string Text(Dictionary<string, object> req, string key)
+		internal static string Text(Dictionary<string, object> req, string key)
 		{
 			if (!req.TryGetValue(key, out object value) || value == null)
 			{
@@ -507,7 +513,7 @@ namespace PortWorkshop
 			return value is double d ? ((ulong)d).ToString(CultureInfo.InvariantCulture) : Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
 		}
 
-		private static bool Bool(Dictionary<string, object> req, string key)
+		internal static bool Bool(Dictionary<string, object> req, string key)
 		{
 			return req.TryGetValue(key, out object value) && value != null && (value is bool b ? b : value is double d ? d != 0 : Convert.ToString(value) == "true");
 		}
@@ -521,7 +527,7 @@ namespace PortWorkshop
 		/// A JSON string safe for UIKit's strict JSON reader. Mod titles contain emoji and occasionally broken surrogate
 		/// pairs; escaping every non-ASCII character and replacing lone surrogates keeps the bridge reply parseable.
 		/// </summary>
-		private static string Q(string text)
+		internal static string Q(string text)
 		{
 			var sb = new StringBuilder("\"");
 			for (int at = 0; at < (text ?? "").Length; at++)

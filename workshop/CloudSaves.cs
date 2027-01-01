@@ -1,0 +1,647 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
+using SteamKit2;
+using SteamKit2.Internal;
+
+namespace PortWorkshop
+{
+	/// <summary>
+	/// Steam Cloud copies of RimWorld's saves. This is a deliberate transfer, not the automatic sync Steam's
+	/// own client does: the launcher can pull PC saves down and push the phone's saves back, with backups before
+	/// anything is replaced. The cloud names are RimWorld's Auto-Cloud names (the part under LocalLow), so a
+	/// phone save called "Save 1.rws" is "Ludeon Studios/RimWorld by Ludeon Studios/Saves/Save 1.rws" in Steam.
+	/// Steam's client-side cloud containers are AES-256: the first block is the CBC IV encrypted with AES-ECB;
+	/// the rest is AES-256-CBC with PKCS7 padding.
+	/// </summary>
+	internal static class CloudSaves
+	{
+		private const string SavePrefix = "Ludeon Studios/RimWorld by Ludeon Studios/Saves/";
+
+		private static readonly HttpClient http = new HttpClient { Timeout = TimeSpan.FromMinutes(20) };
+		private static readonly object gate = new object();
+		private static bool busy;
+		private static string message = "";
+		private static byte[] key;
+
+		private sealed class CloudFile
+		{
+			public string Name;
+			public uint Size;
+			public ulong Timestamp;
+			public string Sha;
+		}
+
+		private sealed class LocalFile
+		{
+			public string Name;
+			public long Size;
+			public DateTime Time;
+			public string Sha;
+		}
+
+		internal static bool Busy
+		{
+			get
+			{
+				lock (gate)
+				{
+					return busy;
+				}
+			}
+		}
+
+		private static string SavesFolder
+		{
+			get
+			{
+				// RimWorld's persistent data was moved under Documents/AppData on iOS (Port17Setup). The Workshop
+				// runs before the game in the launcher, so the path comes from the app home instead of GenFilePaths.
+				string home = Session.IosHome();
+				return Path.Combine(home, "Documents", "AppData", "LocalLow",
+					"Ludeon Studios", "RimWorld by Ludeon Studios", "Saves");
+			}
+		}
+
+		private static string BackupFolder
+		{
+			get
+			{
+				string dir = Path.Combine(Session.PrivateDir, "cloud-backups",
+					DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
+				Directory.CreateDirectory(dir);
+				return dir;
+			}
+		}
+
+		public static string Status(Dictionary<string, object> req)
+		{
+			List<CloudFile> cloudFiles = null;
+			string problem = null;
+			if (!Busy)
+			{
+				try
+				{
+					cloudFiles = Online(EnumerateSaves);
+				}
+				catch (Exception e)
+				{
+					problem = e.Message;
+				}
+			}
+			return BuildReply(req, cloudFiles, problem);
+		}
+
+		public static string Pull(Dictionary<string, object> req)
+		{
+			return Run(async () =>
+			{
+				List<CloudFile> wanted = Names(req, EnumerateSaves());
+				var pulled = new List<string>();
+				var skipped = new List<string>();
+				string backup = null;
+				foreach (CloudFile file in wanted)
+				{
+					SetMessage(Texts.Say("正在拉取：", "Pulling: ") + BaseName(file.Name));
+					string target = TargetFor(file.Name);
+					Directory.CreateDirectory(Path.GetDirectoryName(target));
+					if (File.Exists(target))
+					{
+						if (FileSha(target) == file.Sha)
+						{
+							skipped.Add(BaseName(file.Name));
+							continue;
+						}
+						if (backup == null)
+						{
+							backup = BackupFolder;
+						}
+						File.Copy(target, Path.Combine(backup, Path.GetFileName(target)), true);
+					}
+					byte[] remote = await Download(file.Name);
+					string temp = target + ".cloudpart";
+					File.WriteAllBytes(temp, remote);
+					File.Move(temp, target, true);
+					File.SetLastWriteTimeUtc(target, FromUnix(file.Timestamp));
+					pulled.Add(BaseName(file.Name));
+				}
+				SetMessage(Texts.Say("拉取完成。", "Pull finished."));
+				return Texts.Say(
+					"已从 Steam 拉取 " + pulled.Count + " 个存档" + (skipped.Count > 0 ? "，跳过 " + skipped.Count + " 个相同的存档" : "") +
+					(backup != null ? "；被覆盖的本地存档在 Port17 私有目录的 cloud-backups。" : "。"),
+					"Pulled " + pulled.Count + " save(s) from Steam" + (skipped.Count > 0 ? "; skipped " + skipped.Count + " identical save(s)" : "") +
+					(backup != null ? ". Replaced local saves are backed up in Port17's private cloud-backups folder." : "."));
+			}, req);
+		}
+
+		public static string Push(Dictionary<string, object> req)
+		{
+			bool force = Launcher.Bool(req, "force");
+			return Run(async () =>
+			{
+				List<CloudFile> cloudFiles = EnumerateSaves();
+				List<LocalFile> wanted = Names(req);
+				var conflicts = new List<string>();
+				var uploaded = new List<string>();
+				var skipped = new List<string>();
+				string backup = null;
+				foreach (LocalFile local in wanted)
+				{
+					string remoteName = CloudName(local.Name);
+					CloudFile remote = cloudFiles.FirstOrDefault(f => string.Equals(f.Name, remoteName, StringComparison.Ordinal));
+					if (!force && remote != null && !string.Equals(remote.Sha, local.Sha, StringComparison.OrdinalIgnoreCase))
+					{
+						conflicts.Add(local.Name);
+						continue;
+					}
+					if (remote != null && string.Equals(remote.Sha, local.Sha, StringComparison.OrdinalIgnoreCase))
+					{
+						skipped.Add(local.Name);
+						continue;
+					}
+					SetMessage(Texts.Say("正在上传：", "Uploading: ") + local.Name);
+					if (remote != null)
+					{
+						if (backup == null)
+						{
+							backup = BackupFolder;
+						}
+						byte[] old = await Download(remote.Name);
+						File.WriteAllBytes(Path.Combine(backup, Path.GetFileName(remote.Name)), old);
+					}
+					await Upload(local);
+					uploaded.Add(local.Name);
+				}
+				if (!force && conflicts.Count > 0)
+				{
+					var reply = new StringBuilder("{\"ok\":true,\"needsForce\":true,\"conflicts\":[");
+					for (int at = 0; at < conflicts.Count; at++)
+					{
+						if (at > 0)
+						{
+							reply.Append(',');
+						}
+						reply.Append(Launcher.Q(conflicts[at]));
+					}
+					return reply.Append("]}").ToString();
+				}
+				SetMessage(Texts.Say("上传完成。", "Push finished."));
+				return Texts.Say(
+					"已上传 " + uploaded.Count + " 个存档" + (skipped.Count > 0 ? "，跳过 " + skipped.Count + " 个相同的存档" : "") +
+					(backup != null ? "；被覆盖的云端旧版先下载到 Port17 私有目录的 cloud-backups。" : "。"),
+					"Uploaded " + uploaded.Count + " save(s)" + (skipped.Count > 0 ? "; skipped " + skipped.Count + " identical save(s)" : "") +
+					(backup != null ? ". Replaced cloud versions were downloaded into Port17's private cloud-backups folder first." : "."));
+			}, req);
+		}
+
+		private static string Run(Func<Task<string>> work, Dictionary<string, object> req)
+		{
+			lock (gate)
+			{
+				if (busy)
+				{
+					throw new InvalidOperationException(Texts.Say("Steam 云存档正在传输。", "A Steam Cloud transfer is already running."));
+				}
+				busy = true;
+				message = Texts.Say("准备中……", "Preparing...");
+			}
+			try
+			{
+				HoldOnline();
+				string answer = Task.Run(work).GetAwaiter().GetResult();
+				return BuildReply(req, null, null, answer);
+			}
+			finally
+			{
+				Session.EndCheck();
+				lock (gate)
+				{
+					busy = false;
+				}
+			}
+		}
+
+		private static void HoldOnline()
+		{
+			string refusal = Session.SignInForCheck(TimeSpan.FromSeconds(45)).GetAwaiter().GetResult();
+			if (refusal != null)
+			{
+				throw new InvalidOperationException(Texts.Say(
+					"没有可用的 Steam 登录：" + refusal + "。请先到 Steam 页登录。",
+					"No usable Steam sign-in: " + refusal + ". Sign in on the Steam page first."));
+			}
+		}
+
+		// A status read is short; transfers hold the session for their whole Run.
+		private static T Online<T>(Func<T> work)
+		{
+			HoldOnline();
+			try
+			{
+				return work();
+			}
+			finally
+			{
+				Session.EndCheck();
+			}
+		}
+
+		private static void SetMessage(string text)
+		{
+			lock (gate)
+			{
+				message = text;
+			}
+			WorkshopLog.Write("cloud: " + text);
+		}
+
+		private static string CloudName(string localName) => SavePrefix + localName;
+		private static string BaseName(string cloudName) => cloudName.StartsWith(SavePrefix, StringComparison.Ordinal) ? cloudName.Substring(SavePrefix.Length) : cloudName;
+		private static string TargetFor(string cloudName) => Path.Combine(SavesFolder, BaseName(cloudName));
+		private static DateTime FromUnix(ulong time) => DateTimeOffset.FromUnixTimeSeconds((long)time).UtcDateTime;
+		private static long Unix(DateTime time) => new DateTimeOffset(time.ToUniversalTime()).ToUnixTimeSeconds();
+
+		private static bool SaveFile(string name)
+		{
+			return name.StartsWith(SavePrefix, StringComparison.Ordinal) && name.EndsWith(".rws", StringComparison.OrdinalIgnoreCase);
+		}
+
+		private static List<CloudFile> EnumerateSaves()
+		{
+			var files = new List<CloudFile>();
+			for (uint start = 0; start < 10000;)
+			{
+				var request = new CCloud_EnumerateUserFiles_Request { appid = Session.App, count = 100, start_index = start };
+				var response = Session.CloudService.EnumerateUserFiles(request).ToTask().GetAwaiter().GetResult();
+				if (response.Result != EResult.OK)
+				{
+					throw new Exception(Texts.Say("读取 Steam 云文件失败：", "Reading Steam Cloud files failed: ") + response.Result);
+				}
+				foreach (CCloud_UserFile file in response.Body.files.Where(f => SaveFile(f.filename)))
+				{
+					files.Add(new CloudFile { Name = file.filename, Size = file.file_size, Timestamp = file.timestamp, Sha = NormalizeSha(file.file_sha) });
+				}
+				start += (uint)response.Body.files.Count;
+				if (response.Body.files.Count == 0 || start >= response.Body.total_files)
+				{
+					break;
+				}
+			}
+			return files.OrderBy(f => BaseName(f.Name), StringComparer.OrdinalIgnoreCase).ToList();
+		}
+
+		private static List<LocalFile> LocalSaves()
+		{
+			string folder = SavesFolder;
+			Directory.CreateDirectory(folder);
+			var files = new List<LocalFile>();
+			foreach (string file in Directory.EnumerateFiles(folder, "*.rws", SearchOption.TopDirectoryOnly))
+			{
+				var info = new FileInfo(file);
+				files.Add(new LocalFile { Name = info.Name, Size = info.Length, Time = info.LastWriteTimeUtc, Sha = FileSha(info.FullName) });
+			}
+			return files.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
+		}
+
+		private static List<CloudFile> Names(Dictionary<string, object> req, List<CloudFile> cloudFiles)
+		{
+			if (!req.TryGetValue("names", out object raw) || raw is not List<object> list || list.Count == 0)
+			{
+				return cloudFiles;
+			}
+			var wanted = new List<CloudFile>();
+			foreach (string name in list.Select(Launcher.Id).Where(n => !string.IsNullOrWhiteSpace(n)))
+			{
+				string remote = name.StartsWith(SavePrefix, StringComparison.Ordinal) ? name : CloudName(name);
+				CloudFile file = cloudFiles.FirstOrDefault(f => string.Equals(f.Name, remote, StringComparison.Ordinal));
+				if (file == null)
+				{
+					throw new FileNotFoundException(Texts.Say("Steam 云端没有这个存档：", "Steam Cloud does not have this save: ") + name);
+				}
+				wanted.Add(file);
+			}
+			return wanted;
+		}
+
+		private static List<LocalFile> Names(Dictionary<string, object> req)
+		{
+			if (!req.TryGetValue("names", out object raw) || raw is not List<object> list || list.Count == 0)
+			{
+				return LocalSaves();
+			}
+			var wanted = new List<LocalFile>();
+			var known = LocalSaves().ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
+			foreach (string name in list.Select(Launcher.Id).Where(n => !string.IsNullOrWhiteSpace(n)))
+			{
+				if (!known.TryGetValue(name, out LocalFile file))
+				{
+					throw new FileNotFoundException(Texts.Say("本地没有这个存档：", "This save is not local: ") + name);
+				}
+				wanted.Add(file);
+			}
+			return wanted;
+		}
+
+		private static async Task<byte[]> Download(string remoteName)
+		{
+			var request = new CCloud_ClientFileDownload_Request { appid = Session.App, filename = remoteName };
+			var response = Session.CloudService.ClientFileDownload(request).ToTask().GetAwaiter().GetResult();
+			if (response.Result != EResult.OK)
+			{
+				throw new Exception(Texts.Say("读取云端存档失败：", "Reading the cloud save failed: ") + response.Result);
+			}
+			CCloud_ClientFileDownload_Response body = response.Body;
+			if (body.is_explicit_delete || body.url_host.Length == 0)
+			{
+				throw new FileNotFoundException(Texts.Say("云端存档不可用：", "The cloud save is unavailable: ") + remoteName);
+			}
+			byte[] data = await Http(new HttpRequestMessage(HttpMethod.Get, Url(body.url_host, body.url_path, body.use_https)), body.request_headers);
+			data = body.encrypted ? Decrypt(data) : PlainOrDecrypt(data, remoteName, body.sha_file);
+			if (body.sha_file != null && body.sha_file.Length > 0 && !Sha256(data).SequenceEqual(body.sha_file))
+			{
+				throw new InvalidDataException(Texts.Say("云端存档校验失败：", "The cloud save failed verification: ") + remoteName);
+			}
+			return data;
+		}
+
+		private static byte[] PlainOrDecrypt(byte[] data, string remoteName, byte[] expectedSha)
+		{
+			if (expectedSha != null && expectedSha.Length > 0 && Sha256(data).SequenceEqual(expectedSha))
+			{
+				return data;
+			}
+			try
+			{
+				return Decrypt(data);
+			}
+			catch (Exception e) when (e is CryptographicException || e is InvalidDataException)
+			{
+				throw new InvalidDataException(Texts.Say("云端存档不是可识别的 Steam 云文件：", "The cloud save is not a recognizable Steam Cloud file: ") + remoteName);
+			}
+		}
+
+		private static async Task Upload(LocalFile local)
+		{
+			string localPath = Path.Combine(SavesFolder, local.Name);
+			byte[] plain = File.ReadAllBytes(localPath);
+			byte[] data = Encrypt(plain);
+			string remoteName = CloudName(local.Name);
+			ulong batch = await BeginBatch(remoteName);
+			var request = new CCloud_ClientBeginFileUpload_Request
+			{
+				appid = Session.App,
+				file_size = (uint)data.Length,
+				raw_file_size = (uint)plain.Length,
+				file_sha = Sha256(plain),
+				time_stamp = (ulong)Unix(File.GetLastWriteTimeUtc(localPath)),
+				filename = remoteName,
+				platforms_to_sync = uint.MaxValue,
+				cell_id = Session.CellId,
+				can_encrypt = true,
+				upload_batch_id = batch,
+			};
+			var begin = Session.CloudService.ClientBeginFileUpload(request).ToTask().GetAwaiter().GetResult();
+			if (begin.Result != EResult.OK)
+			{
+				throw new Exception(Texts.Say("申请 Steam 云上传通道失败：", "Steam did not open an upload channel: ") + begin.Result);
+			}
+			if (begin.Body.encrypt_file)
+			{
+				throw new InvalidOperationException(Texts.Say("Steam 要求另一种加密通道，这版先不覆盖该云端文件。", "Steam asked for another encryption mode; this version does not overwrite that cloud file."));
+			}
+			foreach (ClientCloudFileUploadBlockDetails block in begin.Body.block_requests)
+			{
+				int start = (int)Math.Min(block.block_offset, (ulong)data.Length);
+				int length = Math.Min((int)block.block_length, data.Length - start);
+				byte[] body = block.explicit_body_data ?? data.Skip(start).Take(length).ToArray();
+				HttpMethod method = block.http_method == 1 ? HttpMethod.Get
+					: block.http_method == 2 ? HttpMethod.Head
+					: block.http_method == 3 ? HttpMethod.Post
+					: block.http_method == 4 ? HttpMethod.Put
+					: block.http_method == 5 ? HttpMethod.Delete
+					: HttpMethod.Put;
+				await Http(new HttpRequestMessage(method, Url(block.url_host, block.url_path, block.use_https)), block.request_headers, body);
+			}
+			var commit = Session.CloudService.ClientCommitFileUpload(new CCloud_ClientCommitFileUpload_Request
+			{
+				transfer_succeeded = true,
+				appid = Session.App,
+				file_sha = Sha256(plain),
+				filename = remoteName,
+			}).ToTask().GetAwaiter().GetResult();
+			if (commit.Result != EResult.OK || !commit.Body.file_committed)
+			{
+				throw new Exception(Texts.Say("Steam 没有确认云文件提交：", "Steam did not confirm the cloud upload: ") + commit.Result);
+			}
+			await Session.CloudService.CompleteAppUploadBatchBlocking(new CCloud_CompleteAppUploadBatch_Request
+			{
+				appid = Session.App,
+				batch_id = batch,
+				batch_eresult = (uint)EResult.OK,
+			}).ToTask();
+		}
+
+		private static async Task<ulong> BeginBatch(string remoteName)
+		{
+			var request = new CCloud_BeginAppUploadBatch_Request
+			{
+				appid = Session.App,
+				machine_name = OperatingSystem.IsIOS() ? "Port17-iOS" : "Port17",
+				client_id = 0,
+			};
+			request.files_to_upload.Add(remoteName);
+			var response = Session.CloudService.BeginAppUploadBatch(request).ToTask().GetAwaiter().GetResult();
+			if (response.Result != EResult.OK || response.Body.batch_id == 0)
+			{
+				throw new Exception(Texts.Say("申请 Steam 云上传批次失败：", "Starting the Steam Cloud upload batch failed: ") + response.Result);
+			}
+			return response.Body.batch_id;
+		}
+
+		private static string Url(string host, string path, bool https)
+		{
+			if (string.IsNullOrEmpty(host) || string.IsNullOrEmpty(path))
+			{
+				throw new InvalidDataException(Texts.Say("Steam 没有给出文件地址。", "Steam did not give a file URL."));
+			}
+			return (https ? "https://" : "http://") + host + path;
+		}
+
+		private static async Task<byte[]> Http(HttpRequestMessage request, IEnumerable<CCloud_ClientFileDownload_Response.HTTPHeaders> headers, byte[] body = null)
+		{
+			foreach (var header in headers)
+			{
+				request.Headers.TryAddWithoutValidation(header.name, header.value);
+			}
+			if (body != null)
+			{
+				request.Content = new ByteArrayContent(body);
+			}
+			using (HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead))
+			{
+				byte[] data = await response.Content.ReadAsByteArrayAsync();
+				if (!response.IsSuccessStatusCode)
+				{
+					throw new HttpRequestException(Texts.Say("Steam 云传输 HTTP ", "Steam Cloud transfer HTTP ") + (int)response.StatusCode);
+				}
+				return data;
+			}
+		}
+
+		private static async Task<byte[]> Http(HttpRequestMessage request, IEnumerable<ClientCloudFileUploadBlockDetails.HTTPHeaders> headers, byte[] body)
+		{
+			foreach (var header in headers)
+			{
+				request.Headers.TryAddWithoutValidation(header.name, header.value);
+			}
+			request.Content = new ByteArrayContent(body);
+			using (HttpResponseMessage response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead))
+			{
+				byte[] data = await response.Content.ReadAsByteArrayAsync();
+				if (!response.IsSuccessStatusCode)
+				{
+					throw new HttpRequestException(Texts.Say("Steam 云传输 HTTP ", "Steam Cloud transfer HTTP ") + (int)response.StatusCode);
+				}
+				return data;
+			}
+		}
+
+		private static byte[] Decrypt(byte[] data)
+		{
+			byte[] aes = EncryptionKey();
+			if (data.Length < 32 || data.Length % 16 != 0)
+			{
+				throw new InvalidDataException(Texts.Say("云端加密文件长度不对。", "The encrypted cloud file has an invalid length."));
+			}
+			byte[] encryptedIv = data.Take(16).ToArray();
+			byte[] iv = MakeAes(CipherMode.ECB).CreateDecryptor(aes, null).TransformFinalBlock(encryptedIv, 0, 16);
+			byte[] encryptedBody = data.Skip(16).ToArray();
+			return MakeAes(CipherMode.CBC, PaddingMode.PKCS7).CreateDecryptor(aes, iv).TransformFinalBlock(encryptedBody, 0, encryptedBody.Length);
+		}
+
+		private static byte[] Encrypt(byte[] plain)
+		{
+			byte[] aes = EncryptionKey();
+			byte[] iv = RandomNumberGenerator.GetBytes(16);
+			byte[] encryptedIv = MakeAes(CipherMode.ECB).CreateEncryptor(aes, null).TransformFinalBlock(iv, 0, 16);
+			byte[] encryptedBody = MakeAes(CipherMode.CBC, PaddingMode.PKCS7).CreateEncryptor(aes, iv).TransformFinalBlock(plain, 0, plain.Length);
+			return encryptedIv.Concat(encryptedBody).ToArray();
+		}
+
+		private static Aes MakeAes(CipherMode mode, PaddingMode padding = PaddingMode.None)
+		{
+			var aes = Aes.Create();
+			aes.KeySize = 256;
+			aes.BlockSize = 128;
+			aes.Mode = mode;
+			aes.Padding = padding;
+			return aes;
+		}
+
+		private static byte[] EncryptionKey()
+		{
+			if (key != null)
+			{
+				return key;
+			}
+			var response = Session.CloudService.GetClientEncryptionKey(new CCloud_GetClientEncryptionKey_Request()).ToTask().GetAwaiter().GetResult();
+			if (response.Result != EResult.OK || response.Body.key == null || response.Body.key.Length != 32)
+			{
+				throw new Exception(Texts.Say("获取 Steam 云加密密钥失败：", "Getting the Steam Cloud encryption key failed: ") + response.Result);
+			}
+			key = response.Body.key;
+			WorkshopLog.Write("cloud: encryption key ready");
+			return key;
+		}
+
+		private static string FileSha(string file)
+		{
+			using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+			using (var sha = SHA256.Create())
+			{
+				return Convert.ToHexString(sha.ComputeHash(stream)).ToLowerInvariant();
+			}
+		}
+
+		private static string NormalizeSha(string sha)
+		{
+			return (sha ?? "").Trim().ToLowerInvariant();
+		}
+
+		private static byte[] Sha256(byte[] data)
+		{
+			using (var sha = SHA256.Create())
+			{
+				return sha.ComputeHash(data);
+			}
+		}
+
+		private static string BuildReply(Dictionary<string, object> req, List<CloudFile> cloudFiles, string problem, string result = null)
+		{
+			var sb = new StringBuilder("{\"ok\":true,\"busy\":").Append(Busy ? "true" : "false");
+			sb.Append(",\"message\":").Append(Launcher.Q(Message));
+			sb.Append(",\"result\":").Append(Launcher.Q(result ?? ""));
+			sb.Append(",\"error\":").Append(Launcher.Q(problem ?? ""));
+			sb.Append(",\"folder\":").Append(Launcher.Q(SavesFolder));
+			if (cloudFiles != null)
+			{
+				Dictionary<string, LocalFile> local;
+				try
+				{
+					local = LocalSaves().ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
+				}
+				catch
+				{
+					local = new Dictionary<string, LocalFile>(StringComparer.OrdinalIgnoreCase);
+				}
+				HashSet<string> seen = new HashSet<string>(cloudFiles.Select(f => BaseName(f.Name)), StringComparer.OrdinalIgnoreCase);
+				var files = new List<(string name, CloudFile cloud, LocalFile local)>();
+				foreach (CloudFile file in cloudFiles)
+				{
+					string name = BaseName(file.Name);
+					files.Add((name, file, local.GetValueOrDefault(name)));
+				}
+				foreach (LocalFile file in local.Values.Where(f => !seen.Contains(f.Name)).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase))
+				{
+					files.Add((file.Name, null, file));
+				}
+				sb.Append(",\"files\":[");
+				for (int at = 0; at < files.Count; at++)
+				{
+					var (name, cloud, save) = files[at];
+					if (at > 0)
+					{
+						sb.Append(',');
+					}
+					sb.Append("{\"name\":").Append(Launcher.Q(name));
+					sb.Append(",\"cloudSize\":").Append(cloud?.Size ?? 0);
+					sb.Append(",\"localSize\":").Append(save?.Size ?? 0);
+					sb.Append(",\"cloudTime\":").Append(cloud?.Timestamp ?? 0);
+					sb.Append(",\"localTime\":").Append(save == null ? 0 : Unix(save.Time));
+					sb.Append(",\"state\":\"").Append(cloud == null ? "localOnly" : save == null ? "cloudOnly"
+						: string.Equals(cloud.Sha ?? "", save.Sha ?? "", StringComparison.OrdinalIgnoreCase) ? "same"
+						: cloud.Timestamp > (ulong)Unix(save.Time) ? "cloudNewer" : "localNewer").Append("\"}");
+				}
+				sb.Append(']');
+			}
+			return sb.Append('}').ToString();
+		}
+
+		private static string Message
+		{
+			get
+			{
+				lock (gate)
+				{
+					return message;
+				}
+			}
+		}
+	}
+}
