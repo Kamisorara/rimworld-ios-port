@@ -14,11 +14,16 @@
 RimWorld's Windows Auto-Cloud names omit the `LocalLow` root. The mobile mapping is therefore:
 
 ```text
-phone: <HOME>/Documents/AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios/Saves/<save>.rws
+phone: <engine Documents>/AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios/Saves/<save>.rws
 cloud: Ludeon Studios/RimWorld by Ludeon Studios/Saves/<save>.rws
 ```
 
 The list only treats files under that prefix and ending in `.rws` as saves.
+
+The engine's wrapper can put its Documents under Port17's `Documents/Data/Application/...`; deriving the
+saves root from `AppContext.BaseDirectory` follows that wrapper. 0.4.93 used Port17's outer Documents and
+therefore copied pulled saves where RimWorld did not read them. 0.4.94 moves any old-path `.rws` files to
+the engine's path once, without replacing a file already there.
 
 ## Transfer
 
@@ -28,6 +33,9 @@ The list only treats files under that prefix and ending in `.rws` as saves.
   `Cloud.ClientCommitFileUpload#1`, and `Cloud.CompleteAppUploadBatchBlocking#1`.
 - Download SHA-256 is verified against the response. Plain objects are accepted only when their SHA
   matches; otherwise the client-side encrypted container is used.
+- The workshop log records the cloud page count, matching save count, selected pull count, target folder,
+  and pulled/skipped totals. When no returned cloud name matches RimWorld's saves, the first twelve cloud
+  paths are logged so a prefix mismatch is diagnosable without exporting cloud metadata.
 
 ## Encryption
 

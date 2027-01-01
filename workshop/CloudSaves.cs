@@ -61,11 +61,77 @@ namespace PortWorkshop
 		{
 			get
 			{
-				// RimWorld's persistent data was moved under Documents/AppData on iOS (Port17Setup). The Workshop
-				// runs before the game in the launcher, so the path comes from the app home instead of GenFilePaths.
-				string home = Session.IosHome();
-				return Path.Combine(home, "Documents", "AppData", "LocalLow",
+				// The engine's AppContext.BaseDirectory is its game root, already inside the LiveContainer wrapper's
+				// own Documents. RimWorld's persistent root is that Documents/AppData (setup rewrites it); Session.
+				// IosHome is the outer container and is deliberately not used for saves.
+				return Path.Combine(IosPersistentRoot(),
 					"Ludeon Studios", "RimWorld by Ludeon Studios", "Saves");
+			}
+		}
+
+		// 0.4.93 accidentally wrote cloud pulls beside the outer Port17 Documents. Move only files that are not
+		// already at the engine's real path, so an upgraded phone does not need one more pull to see them.
+		private static bool legacySavesChecked;
+
+		private static string LegacyIosSavesFolder
+		{
+			get
+			{
+				return Path.Combine(Session.IosHome(), "Documents", "AppData", "LocalLow",
+					"Ludeon Studios", "RimWorld by Ludeon Studios", "Saves");
+			}
+		}
+
+		private static string IosPersistentRoot()
+		{
+			string dir = Path.GetFullPath(AppContext.BaseDirectory);
+			for (int at = 0; at < 6 && !string.IsNullOrEmpty(dir); at++)
+			{
+				if (string.Equals(Path.GetFileName(dir), "Documents", StringComparison.OrdinalIgnoreCase))
+				{
+					return Path.Combine(dir, "AppData", "LocalLow");
+				}
+				dir = Path.GetDirectoryName(dir);
+			}
+			string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+			if (string.IsNullOrEmpty(home) || home == "/")
+			{
+				home = Environment.GetEnvironmentVariable("HOME");
+			}
+			return Path.Combine(string.IsNullOrEmpty(home) || home == "/" ? "." : home,
+				"Documents", "AppData", "LocalLow");
+		}
+
+		private static void MoveLegacyIosSaves()
+		{
+			if (!OperatingSystem.IsIOS() || legacySavesChecked)
+			{
+				return;
+			}
+			legacySavesChecked = true;
+			try
+			{
+				string old = Path.GetFullPath(LegacyIosSavesFolder);
+				string folder = Path.GetFullPath(SavesFolder);
+				if (!Directory.Exists(old) || string.Equals(old, folder, StringComparison.OrdinalIgnoreCase))
+				{
+					return;
+				}
+				Directory.CreateDirectory(folder);
+				foreach (string file in Directory.EnumerateFiles(old, "*.rws", SearchOption.TopDirectoryOnly))
+				{
+					string target = Path.Combine(folder, Path.GetFileName(file));
+					if (!File.Exists(target))
+					{
+						File.Copy(file, target);
+						File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(file));
+						WorkshopLog.Write("cloud: moved the old-path save " + Path.GetFileName(file));
+					}
+				}
+			}
+			catch (Exception e)
+			{
+				WorkshopLog.Write("cloud: the old-path saves could not be moved: " + e.Message);
 			}
 		}
 
@@ -102,7 +168,12 @@ namespace PortWorkshop
 		{
 			return Run(async () =>
 			{
-				List<CloudFile> wanted = Names(req, EnumerateSaves());
+				Directory.CreateDirectory(SavesFolder);
+				MoveLegacyIosSaves();
+				List<CloudFile> all = EnumerateSaves();
+				WorkshopLog.Write("cloud: pull folder " + SavesFolder + ", cloud files " + all.Count);
+				List<CloudFile> wanted = Names(req, all);
+				WorkshopLog.Write("cloud: pull selected " + wanted.Count + " file(s)");
 				var pulled = new List<string>();
 				var skipped = new List<string>();
 				string backup = null;
@@ -132,6 +203,8 @@ namespace PortWorkshop
 					pulled.Add(BaseName(file.Name));
 				}
 				SetMessage(Texts.Say("拉取完成。", "Pull finished."));
+				WorkshopLog.Write("cloud: pulled " + pulled.Count + ", skipped " + skipped.Count +
+					(backup == null ? "" : ", backup " + backup));
 				return Texts.Say(
 					"已从 Steam 拉取 " + pulled.Count + " 个存档" + (skipped.Count > 0 ? "，跳过 " + skipped.Count + " 个相同的存档" : "") +
 					(backup != null ? "；被覆盖的本地存档在 Port17 私有目录的 cloud-backups。" : "。"),
@@ -277,7 +350,7 @@ namespace PortWorkshop
 			var files = new List<CloudFile>();
 			for (uint start = 0; start < 10000;)
 			{
-				var request = new CCloud_EnumerateUserFiles_Request { appid = Session.App, count = 100, start_index = start };
+				var request = new CCloud_EnumerateUserFiles_Request { appid = Session.App, extended_details = true, count = 100, start_index = start };
 				var response = Session.CloudService.EnumerateUserFiles(request).ToTask().GetAwaiter().GetResult();
 				if (response.Result != EResult.OK)
 				{
@@ -286,6 +359,12 @@ namespace PortWorkshop
 				foreach (CCloud_UserFile file in response.Body.files.Where(f => SaveFile(f.filename)))
 				{
 					files.Add(new CloudFile { Name = file.filename, Size = file.file_size, Timestamp = file.timestamp, Sha = NormalizeSha(file.file_sha) });
+				}
+				WorkshopLog.Write("cloud: enumerate page " + start + ": " + response.Body.files.Count + " file(s), " +
+					files.Count + " save(s), total " + response.Body.total_files);
+				if (files.Count == 0 && response.Body.files.Count > 0)
+				{
+					WorkshopLog.Write("cloud: cloud paths " + string.Join(" | ", response.Body.files.Take(12).Select(f => f.filename)));
 				}
 				start += (uint)response.Body.files.Count;
 				if (response.Body.files.Count == 0 || start >= response.Body.total_files)
