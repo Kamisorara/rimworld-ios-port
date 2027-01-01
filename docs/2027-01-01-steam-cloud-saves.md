@@ -1,8 +1,10 @@
-# Steam Cloud Saves (0.4.93, 2027-01-01)
+# Steam Cloud Saves (0.4.96, 2027-01-01)
 
 ## Interface
 
-- Tools page: "Steam Cloud saves" opens a full-screen page with compare, pull all, and push all.
+- Tools page: "Steam Cloud saves" opens a scrollable glass-card page with compare, pull all, and push
+  all. Each save card shows phone/cloud size and time, a state badge, and a pull or push action;
+  selective transfers use the existing `names` bridge argument.
 - Launcher bridge ops: `cloudStatus`, `cloudPull`, and `cloudPush`. `cloudPush` first answers
   `needsForce=true` when a same-named cloud save has a different SHA; the native page asks before
   retrying with `force=true`.
@@ -32,13 +34,17 @@ the engine's path once, without replacing a file already there.
 
 - Enumerate: `Cloud.EnumerateUserFiles#1`.
 - Download: `Cloud.ClientFileDownload#1`, then HTTP GET from the returned object URL.
+- The HTTP body is decoded explicitly by response `Content-Encoding`, with a gzip magic-number
+  fallback. `HttpClient` does not silently transport-decompress it first, so compressed bytes are not
+  mistaken for save or AES-container bytes.
 - Upload: `Cloud.BeginAppUploadBatch#1`, `Cloud.ClientBeginFileUpload#1`, HTTP block uploads,
   `Cloud.ClientCommitFileUpload#1`, and `Cloud.CompleteAppUploadBatchBlocking#1`.
 - Download SHA-256 is verified against the response. Plain objects are accepted only when their SHA
   matches; otherwise the client-side encrypted container is used.
 - The workshop log records the cloud page count, matching save count, selected pull count, target folder,
-  and pulled/skipped totals. When no returned cloud name matches RimWorld's saves, the first twelve cloud
-  paths are logged so a prefix mismatch is diagnosable without exporting cloud metadata.
+  and pulled/skipped totals. Download records HTTP/stored/raw byte counts, encryption flag, and SHA.
+  When no returned cloud name matches RimWorld's saves, the first twelve cloud paths are logged so a
+  prefix mismatch is diagnosable without exporting cloud metadata.
 
 ## Encryption
 
@@ -62,6 +68,8 @@ that upload is refused rather than guessing.
 
 RimWorld's local Steam remote cache at `userdata/<account>/294100/remotecache.vdf` has save entries
 such as `Ludeon Studios/RimWorld by Ludeon Studios/Saves/Autosave-1.rws`, which fixes the cloud
-prefix. The DST mobile reverse notes in `DST_MOBIOLE_PC/docs/DSTM_STEAM_KLEI_ACCOUNT.md` show the
+prefix. The matching files in `userdata/<account>/294100/ac/...` are plain RimWorld saves whose byte
+sizes match `remotecache.vdf`; they start with UTF-8 BOM plus XML. The DST mobile reverse notes in
+`DST_MOBIOLE_PC/docs/DSTM_STEAM_KLEI_ACCOUNT.md` show the
 same `Cloud.*#1` client protocol and backup-then-replace shape; this implementation is RimWorld's
 own mapping and does not copy DST save formats.

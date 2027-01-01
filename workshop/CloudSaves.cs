@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -27,7 +29,15 @@ namespace PortWorkshop
 		private const string SavePrefix = "%WinAppDataLocalLow%Ludeon Studios/RimWorld by Ludeon Studios/Saves/";
 		private const string LegacySavePrefix = "Ludeon Studios/RimWorld by Ludeon Studios/Saves/";
 
-		private static readonly HttpClient http = new HttpClient { Timeout = TimeSpan.FromMinutes(20) };
+		// Steam supplies Accept-Encoding itself. Decode explicitly so a gzip transfer body cannot be mistaken
+		// for encrypted save data.
+		private static readonly HttpClient http = new HttpClient(new HttpClientHandler
+		{
+			AutomaticDecompression = DecompressionMethods.None,
+		})
+		{
+			Timeout = TimeSpan.FromMinutes(20),
+		};
 		private static readonly object gate = new object();
 		private static bool busy;
 		private static string message = "";
@@ -445,7 +455,10 @@ namespace PortWorkshop
 				throw new FileNotFoundException(Texts.Say("云端存档不可用：", "The cloud save is unavailable: ") + remoteName);
 			}
 			byte[] data = await Http(new HttpRequestMessage(HttpMethod.Get, Url(body.url_host, body.url_path, body.use_https)), body.request_headers);
-			data = body.encrypted ? Decrypt(data) : PlainOrDecrypt(data, remoteName, body.sha_file);
+			WorkshopLog.Write("cloud: downloaded " + BaseName(remoteName) + ": http " + data.Length +
+				", stored " + body.file_size + ", raw " + body.raw_file_size +
+				", encrypted " + (body.encrypted ? "yes" : "no") + ", sha " + Hex(body.sha_file));
+			data = DecodeCloudBody(data, body, remoteName);
 			if (body.sha_file != null && body.sha_file.Length > 0 && !Sha256(data).SequenceEqual(body.sha_file))
 			{
 				throw new InvalidDataException(Texts.Say("云端存档校验失败：", "The cloud save failed verification: ") + remoteName);
@@ -453,20 +466,49 @@ namespace PortWorkshop
 			return data;
 		}
 
-		private static byte[] PlainOrDecrypt(byte[] data, string remoteName, byte[] expectedSha)
+		private static byte[] DecodeCloudBody(byte[] data, CCloud_ClientFileDownload_Response body, string remoteName)
 		{
-			if (expectedSha != null && expectedSha.Length > 0 && Sha256(data).SequenceEqual(expectedSha))
+			if (body.sha_file != null && body.sha_file.Length > 0 && Sha256(data).SequenceEqual(body.sha_file))
 			{
 				return data;
 			}
 			try
 			{
-				return Decrypt(data);
+				byte[] decoded = body.encrypted ? Decrypt(data) : GzipIfCompressed(data);
+				if (body.sha_file != null && body.sha_file.Length > 0 && !Sha256(decoded).SequenceEqual(body.sha_file))
+				{
+					throw new InvalidDataException(DecodeError(data, body, remoteName, "sha mismatch"));
+				}
+				return decoded;
 			}
 			catch (Exception e) when (e is CryptographicException || e is InvalidDataException)
 			{
-				throw new InvalidDataException(Texts.Say("云端存档不是可识别的 Steam 云文件：", "The cloud save is not a recognizable Steam Cloud file: ") + remoteName);
+				WorkshopLog.Write("cloud: decode failed for " + BaseName(remoteName) + ": " + e.Message);
+				throw new InvalidDataException(DecodeError(data, body, remoteName, "shape mismatch"));
 			}
+		}
+
+		private static byte[] GzipIfCompressed(byte[] data)
+		{
+			if (data.Length < 2 || data[0] != 0x1f || data[1] != 0x8b)
+			{
+				return data;
+			}
+			using (var input = new MemoryStream(data))
+			using (var gzip = new GZipStream(input, CompressionMode.Decompress))
+			using (var output = new MemoryStream())
+			{
+				gzip.CopyTo(output);
+				return output.ToArray();
+			}
+		}
+
+		private static string DecodeError(byte[] data, CCloud_ClientFileDownload_Response body, string remoteName, string kind)
+		{
+			return Texts.Say(
+				"云端存档内容解码失败（" + kind + "，HTTP " + data.Length + " 字节，云端 " + body.file_size + " 字节）：",
+				"The cloud save could not be decoded (" + kind + ", HTTP " + data.Length + " bytes, cloud " + body.file_size + " bytes): ") +
+				BaseName(remoteName);
 		}
 
 		private static async Task Upload(LocalFile local)
@@ -573,7 +615,44 @@ namespace PortWorkshop
 				{
 					throw new HttpRequestException(Texts.Say("Steam 云传输 HTTP ", "Steam Cloud transfer HTTP ") + (int)response.StatusCode);
 				}
+				data = DecodeHttpBody(data, response.Content.Headers.ContentEncoding);
 				return data;
+			}
+		}
+
+		private static byte[] DecodeHttpBody(byte[] data, IEnumerable<string> encodings)
+		{
+			if (data.Length >= 2 && data[0] == 0x1f && data[1] == 0x8b)
+			{
+				return Gzip(data);
+			}
+			string encoding = encodings?.FirstOrDefault(e => string.Equals(e, "gzip", StringComparison.OrdinalIgnoreCase) ||
+				string.Equals(e, "deflate", StringComparison.OrdinalIgnoreCase));
+			if (string.Equals(encoding, "gzip", StringComparison.OrdinalIgnoreCase))
+			{
+				return Gzip(data);
+			}
+			if (string.Equals(encoding, "deflate", StringComparison.OrdinalIgnoreCase))
+			{
+				using (var input = new MemoryStream(data))
+				using (var deflate = new DeflateStream(input, CompressionMode.Decompress))
+				using (var output = new MemoryStream())
+				{
+					deflate.CopyTo(output);
+					return output.ToArray();
+				}
+			}
+			return data;
+		}
+
+		private static byte[] Gzip(byte[] data)
+		{
+			using (var input = new MemoryStream(data))
+			using (var gzip = new GZipStream(input, CompressionMode.Decompress))
+			using (var output = new MemoryStream())
+			{
+				gzip.CopyTo(output);
+				return output.ToArray();
 			}
 		}
 
@@ -663,6 +742,11 @@ namespace PortWorkshop
 			{
 				return sha.ComputeHash(data);
 			}
+		}
+
+		private static string Hex(byte[] data)
+		{
+			return data == null || data.Length == 0 ? "-" : Convert.ToHexString(data).ToLowerInvariant();
 		}
 
 		private static string BuildReply(Dictionary<string, object> req, List<CloudFile> cloudFiles, string problem, string result = null)
