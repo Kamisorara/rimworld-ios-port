@@ -173,16 +173,147 @@ static UIColor *CloudStateColor(id value);
 static NSString *CloudSize(long long bytes);
 static NSString *CloudDate(long long unix);
 static UIButton *CloudToolbarButton(NSString *title, NSString *symbol, void (^tap)(UIButton *button));
-static UIButton *CloudRowButton(NSString *title, NSString *symbol, UIColor *color, BOOL enabled, void (^tap)(UIButton *button));
+static UIButton *CloudRowButton(NSString *title, NSString *symbol, UIColor *color, BOOL enabled);
+static void CloudUpdateRowButton(UIButton *button, NSString *title, NSString *symbol, UIColor *color, BOOL enabled);
 static UIView *CloudBadge(NSString *title, UIColor *color);
 static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
-static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), void (^push)(NSString *name));
 
-@interface LauncherCloudVC : UIViewController
+@interface CloudSaveCell : UITableViewCell
+@property (strong, nonatomic) UILabel *title;
+@property (strong, nonatomic) UIStackView *local;
+@property (strong, nonatomic) UIStackView *cloud;
+@property (strong, nonatomic) UIView *badgeHost;
+@property (strong, nonatomic) UIView *badge;
+@property (strong, nonatomic) UILabel *badgeLabel;
+@property (copy, nonatomic) NSString *name;
+@property (strong, nonatomic) UIButton *action;
+@property (copy, nonatomic) void (^handler)(NSString *name);
+@end
+
+@implementation CloudSaveCell
+
+- (void)actionTapped
+{
+    if (self.handler)
+        self.handler(self.name);
+}
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
+{
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        self.backgroundColor = UIColor.clearColor;
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+
+        _title = launcher_label(15, UIFontWeightSemibold, UIColor.labelColor);
+        _title.numberOfLines = 1;
+        _title.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        _local = (UIStackView *)CloudMetaLine(P17L(@"手机", @"Phone"), @"-", @"-");
+        _cloud = (UIStackView *)CloudMetaLine(P17L(@"云端", @"Cloud"), @"-", @"-");
+        UIStackView *text = launcher_stack(@[_title, _local, _cloud], UILayoutConstraintAxisVertical, 6);
+        text.translatesAutoresizingMaskIntoConstraints = NO;
+
+        _action = CloudRowButton(P17L(@"已同步", @"Synced"), @"checkmark.circle.fill", UIColor.systemGreenColor, NO);
+        [_action addTarget:self action:@selector(actionTapped) forControlEvents:UIControlEventTouchUpInside];
+        _badge = CloudBadge(@"", UIColor.secondaryLabelColor);
+        _badgeLabel = (UILabel *)_badge.subviews.firstObject;
+        _badgeHost = [UIView new];
+        _badgeHost.translatesAutoresizingMaskIntoConstraints = NO;
+        [_badgeHost addSubview:_badge];
+
+        UIView *inner = [UIView new];
+        inner.translatesAutoresizingMaskIntoConstraints = NO;
+        [inner addSubview:text];
+        [inner addSubview:_badgeHost];
+        [inner addSubview:_action];
+        UIVisualEffectView *card = launcher_card(inner);
+
+        UIView *content = self.contentView;
+        [content addSubview:card];
+        [NSLayoutConstraint activateConstraints:@[
+            [card.topAnchor constraintEqualToAnchor:content.topAnchor constant:5],
+            [card.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-5],
+            [card.leadingAnchor constraintGreaterThanOrEqualToAnchor:content.leadingAnchor constant:16],
+            [card.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-16],
+            [card.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+            [card.widthAnchor constraintLessThanOrEqualToConstant:820],
+            [[card.widthAnchor constraintEqualToAnchor:content.widthAnchor constant:-32]
+                setPriority:UILayoutPriorityDefaultHigh],
+
+            [text.topAnchor constraintEqualToAnchor:inner.topAnchor constant:2],
+            [text.leadingAnchor constraintEqualToAnchor:inner.leadingAnchor],
+            [text.bottomAnchor constraintEqualToAnchor:inner.bottomAnchor constant:-2],
+            [text.trailingAnchor constraintLessThanOrEqualToAnchor:_action.leadingAnchor constant:-14],
+            [[text.trailingAnchor constraintEqualToAnchor:_action.leadingAnchor constant:-14]
+                setPriority:UILayoutPriorityDefaultHigh],
+
+            [_badgeHost.topAnchor constraintEqualToAnchor:inner.topAnchor constant:1],
+            [_badgeHost.trailingAnchor constraintEqualToAnchor:inner.trailingAnchor],
+            [_title.trailingAnchor constraintLessThanOrEqualToAnchor:_badgeHost.leadingAnchor constant:-9],
+
+            [_badge.topAnchor constraintEqualToAnchor:_badgeHost.topAnchor],
+            [_badge.bottomAnchor constraintEqualToAnchor:_badgeHost.bottomAnchor],
+            [_badge.leadingAnchor constraintEqualToAnchor:_badgeHost.leadingAnchor],
+            [_badge.trailingAnchor constraintEqualToAnchor:_badgeHost.trailingAnchor],
+
+            [_action.centerYAnchor constraintEqualToAnchor:inner.centerYAnchor],
+            [_action.trailingAnchor constraintEqualToAnchor:inner.trailingAnchor],
+            [_action.widthAnchor constraintEqualToConstant:88],
+        ]];
+    }
+    return self;
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    self.handler = nil;
+    self.name = nil;
+}
+
+- (void)configureWithFile:(NSDictionary *)file pull:(void (^)(NSString *name))pull push:(void (^)(NSString *name))push
+{
+    NSString *name = CloudString(file[@"name"]);
+    NSString *state = CloudString(file[@"state"]);
+    self.name = name;
+    self.title.text = name;
+
+    ((UILabel *)self.local.arrangedSubviews.firstObject).text = P17L(@"手机", @"Phone");
+    ((UILabel *)self.local.arrangedSubviews[1]).text = CloudSize([file[@"localSize"] longLongValue]);
+    ((UILabel *)self.local.arrangedSubviews[2]).text = CloudDate([file[@"localTime"] longLongValue]);
+    ((UILabel *)self.cloud.arrangedSubviews.firstObject).text = P17L(@"云端", @"Cloud");
+    ((UILabel *)self.cloud.arrangedSubviews[1]).text = CloudSize([file[@"cloudSize"] longLongValue]);
+    ((UILabel *)self.cloud.arrangedSubviews[2]).text = CloudDate([file[@"cloudTime"] longLongValue]);
+
+    NSString *stateTitle = CloudStateTitle(file[@"state"]);
+    UIColor *stateColor = CloudStateColor(file[@"state"]);
+    self.badgeLabel.text = stateTitle;
+    self.badgeLabel.textColor = stateColor;
+    self.badge.backgroundColor = [stateColor colorWithAlphaComponent:0.15];
+
+    BOOL pullable = [state isEqualToString:@"cloudOnly"] || [state isEqualToString:@"cloudNewer"];
+    BOOL pushable = [state isEqualToString:@"localOnly"] || [state isEqualToString:@"localNewer"];
+    if (pullable) {
+        CloudUpdateRowButton(self.action, P17L(@"拉取", @"Pull"), @"arrow.down", UIColor.systemBlueColor, YES);
+        self.handler = pull;
+    }
+    else if (pushable) {
+        CloudUpdateRowButton(self.action, P17L(@"上传", @"Push"), @"arrow.up", UIColor.systemOrangeColor, YES);
+        self.handler = push;
+    }
+    else {
+        CloudUpdateRowButton(self.action, P17L(@"已同步", @"Synced"), @"checkmark.circle.fill", UIColor.systemGreenColor, NO);
+        self.handler = nil;
+    }
+}
+
+@end
+
+@interface LauncherCloudVC : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @property (strong, nonatomic) UILabel *status;
 @property (strong, nonatomic) UIActivityIndicatorView *activity;
-@property (strong, nonatomic) UIScrollView *scroll;
-@property (strong, nonatomic) UIStackView *rows;
+@property (strong, nonatomic) UITableView *table;
+@property (strong, nonatomic) UIView *header;
+@property (copy, nonatomic) NSArray<NSDictionary *> *files;
 @property (strong, nonatomic) UIButton *refresh;
 @property (strong, nonatomic) UIButton *pull;
 @property (strong, nonatomic) UIButton *push;
@@ -202,6 +333,7 @@ static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), v
 
     _status = launcher_label(13, UIFontWeightSemibold, UIColor.secondaryLabelColor);
     _status.numberOfLines = 0;
+    _status.textAlignment = NSTextAlignmentLeft;
     _activity = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     _activity.hidesWhenStopped = YES;
     _activity.translatesAutoresizingMaskIntoConstraints = NO;
@@ -210,7 +342,6 @@ static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), v
 
     UIStackView *statusRow = launcher_stack(@[_activity, _status], UILayoutConstraintAxisHorizontal, 9);
     statusRow.alignment = UIStackViewAlignmentCenter;
-    UIVisualEffectView *statusCard = launcher_card(statusRow);
 
     _refresh = CloudToolbarButton(P17L(@"对比", @"Compare"), @"arrow.triangle.2.circlepath", ^(UIButton *b) {
         [wsc run:@"cloudStatus" params:nil forcePush:NO];
@@ -224,12 +355,62 @@ static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), v
     });
     UIStackView *buttons = launcher_stack(@[_refresh, _pull, _push], UILayoutConstraintAxisHorizontal, 9);
     buttons.distribution = UIStackViewDistributionFillEqually;
+    UIStackView *col = launcher_stack(@[statusRow, buttons], UILayoutConstraintAxisVertical, 12);
+    UIVisualEffectView *panel = launcher_card(col);
 
-    _rows = launcher_stack(@[], UILayoutConstraintAxisVertical, 10);
-    UIStackView *col = launcher_stack(@[statusCard, buttons, _rows], UILayoutConstraintAxisVertical, 14);
-    _scroll = launcher_page_scroll(self, col, 760);
+    _header = [UIView new];
+    [_header addSubview:panel];
+    panel.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [panel.topAnchor constraintEqualToAnchor:_header.topAnchor constant:10],
+        [panel.bottomAnchor constraintEqualToAnchor:_header.bottomAnchor constant:-8],
+        [panel.leadingAnchor constraintGreaterThanOrEqualToAnchor:_header.leadingAnchor constant:16],
+        [panel.trailingAnchor constraintLessThanOrEqualToAnchor:_header.trailingAnchor constant:-16],
+        [panel.centerXAnchor constraintEqualToAnchor:_header.centerXAnchor],
+        [panel.widthAnchor constraintLessThanOrEqualToConstant:820],
+    ]];
+    [[panel.widthAnchor constraintEqualToAnchor:_header.widthAnchor constant:-32]
+        setPriority:UILayoutPriorityDefaultHigh];
+
+    _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    _table.backgroundColor = UIColor.clearColor;
+    _table.separatorStyle = UITableViewCellSeparatorStyleNone;
+    _table.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAutomatic;
+    _table.rowHeight = UITableViewAutomaticDimension;
+    _table.estimatedRowHeight = 82;
+    _table.translatesAutoresizingMaskIntoConstraints = NO;
+    [_table registerClass:CloudSaveCell.class forCellReuseIdentifier:@"cloudSave"];
+    _table.dataSource = self;
+    _table.delegate = self;
+    [self.view addSubview:_table];
+    [NSLayoutConstraint activateConstraints:@[
+        [_table.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [_table.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_table.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
                                                                                            target:self action:@selector(closeTapped)];
+}
+
+- (void)viewWillLayoutSubviews
+{
+    [super viewWillLayoutSubviews];
+    [self sizeHeader];
+}
+
+- (void)sizeHeader
+{
+    CGFloat width = self.table.bounds.size.width;
+    if (width <= 0 || !self.header)
+        return;
+    CGSize fit = [self.header systemLayoutSizeFittingSize:CGSizeMake(width, 0)
+                            withHorizontalFittingPriority:UILayoutPriorityRequired
+                                  verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+    if (fabs(self.header.frame.size.height - fit.height) > 0.5 || fabs(self.header.frame.size.width - width) > 0.5) {
+        self.header.frame = CGRectMake(0, 0, width, fit.height);
+        self.table.tableHeaderView = self.header;
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated
@@ -331,7 +512,7 @@ static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), v
         if ([op isEqualToString:@"cloudStatus"]) {
             ws.status.text = ws.notice ?: done ?: P17L(@"对比完成。", @"Comparison finished.");
             ws.notice = nil;
-            [ws.scroll setContentOffset:CGPointZero animated:YES];
+            [ws.table setContentOffset:CGPointZero animated:YES];
         }
         else {
             ws.notice = done;
@@ -344,20 +525,32 @@ static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), v
 {
     if (![files isKindOfClass:NSArray.class])
         files = @[];
-    for (UIView *row in _rows.arrangedSubviews)
-        [row removeFromSuperview];
+    self.files = files;
+    [self.table reloadData];
+    [self.table setContentOffset:CGPointZero animated:NO];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
+{
+    (void)tableView;
+    (void)section;
+    return self.files.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    CloudSaveCell *cell = [tableView dequeueReusableCellWithIdentifier:@"cloudSave" forIndexPath:indexPath];
+    NSDictionary *file = self.files[indexPath.row];
+    if (![file isKindOfClass:NSDictionary.class])
+        file = @{};
     __weak LauncherCloudVC *ws = self;
-    for (NSDictionary *file in files) {
-        if (![file isKindOfClass:NSDictionary.class])
-            continue;
-        [_rows addArrangedSubview:CloudFileCard(file, ^(NSString *name) {
-            [ws confirmPull:@[name]];
-        }, ^(NSString *name) {
-            ws.pendingNames = @[name];
-            [ws run:@"cloudPush" params:@{ @"force": @(NO), @"names": @[name] } forcePush:NO];
-        })];
-    }
-    _rows.hidden = files.count == 0;
+    [cell configureWithFile:file pull:^(NSString *name) {
+        [ws confirmPull:@[name]];
+    } push:^(NSString *name) {
+        ws.pendingNames = @[name];
+        [ws run:@"cloudPush" params:@{ @"force": @(NO), @"names": @[name] } forcePush:NO];
+    }];
+    return cell;
 }
 
 static NSString *CloudString(id value)
@@ -439,7 +632,7 @@ static UIButton *CloudToolbarButton(NSString *title, NSString *symbol, void (^ta
     return button;
 }
 
-static UIButton *CloudRowButton(NSString *title, NSString *symbol, UIColor *color, BOOL enabled, void (^tap)(UIButton *button))
+static UIButton *CloudRowButton(NSString *title, NSString *symbol, UIColor *color, BOOL enabled)
 {
     UIButtonConfiguration *configuration = [UIButtonConfiguration tintedButtonConfiguration];
     configuration.title = title;
@@ -455,11 +648,21 @@ static UIButton *CloudRowButton(NSString *title, NSString *symbol, UIColor *colo
         return updated;
     };
     UIButton *button = [UIButton buttonWithConfiguration:configuration primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
-        tap((UIButton *)action.sender);
+        (void)action;
     }]];
     button.enabled = enabled;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     return button;
+}
+
+static void CloudUpdateRowButton(UIButton *button, NSString *title, NSString *symbol, UIColor *color, BOOL enabled)
+{
+    UIButtonConfiguration *configuration = button.configuration;
+    configuration.title = title;
+    configuration.image = [UIImage systemImageNamed:symbol];
+    configuration.baseForegroundColor = color;
+    button.configuration = configuration;
+    button.enabled = enabled;
 }
 
 static UIView *CloudBadge(NSString *title, UIColor *color)
@@ -497,6 +700,9 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date)
     time.lineBreakMode = NSLineBreakByTruncatingTail;
     time.adjustsFontSizeToFitWidth = YES;
     time.minimumScaleFactor = 0.8;
+    time.numberOfLines = 1;
+    size.numberOfLines = 1;
+    kind.numberOfLines = 1;
     UIStackView *row = launcher_stack(@[kind, size, time], UILayoutConstraintAxisHorizontal, 6);
     row.alignment = UIStackViewAlignmentCenter;
     [kind setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -504,57 +710,6 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date)
     [size setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [size setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     return row;
-}
-
-static UIView *CloudFileCard(NSDictionary *file, void (^pull)(NSString *name), void (^push)(NSString *name))
-{
-    NSString *name = CloudString(file[@"name"]);
-    NSString *state = CloudString(file[@"state"]);
-    UILabel *title = launcher_label(15, UIFontWeightSemibold, UIColor.labelColor);
-    title.text = name;
-    title.lineBreakMode = NSLineBreakByTruncatingTail;
-    title.adjustsFontSizeToFitWidth = YES;
-    title.minimumScaleFactor = 0.85;
-    UIView *local = CloudMetaLine(P17L(@"手机", @"Phone"),
-                                  CloudSize([file[@"localSize"] longLongValue]),
-                                  CloudDate([file[@"localTime"] longLongValue]));
-    UIView *cloud = CloudMetaLine(P17L(@"云端", @"Cloud"),
-                                  CloudSize([file[@"cloudSize"] longLongValue]),
-                                  CloudDate([file[@"cloudTime"] longLongValue]));
-    UIStackView *text = launcher_stack(@[title, local, cloud], UILayoutConstraintAxisVertical, 5);
-
-    BOOL pullable = [state isEqualToString:@"cloudOnly"] || [state isEqualToString:@"cloudNewer"];
-    BOOL pushable = [state isEqualToString:@"localOnly"] || [state isEqualToString:@"localNewer"];
-    UIButton *action;
-    if (pullable) {
-        action = CloudRowButton(P17L(@"拉取", @"Pull"), @"arrow.down", UIColor.systemBlueColor, YES, ^(UIButton *button) {
-            (void)button;
-            pull(name);
-        });
-    }
-    else if (pushable) {
-        action = CloudRowButton(P17L(@"上传", @"Push"), @"arrow.up", UIColor.systemOrangeColor, YES, ^(UIButton *button) {
-            (void)button;
-            push(name);
-        });
-    }
-    else {
-        action = CloudRowButton(P17L(@"已同步", @"Synced"), @"checkmark.circle.fill", UIColor.systemGreenColor, NO, nil);
-    }
-    [action setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [action setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-
-    UIView *badge = CloudBadge(CloudStateTitle(file[@"state"]), CloudStateColor(file[@"state"]));
-    UIStackView *side = launcher_stack(@[badge, action], UILayoutConstraintAxisVertical, 7);
-    side.alignment = UIStackViewAlignmentCenter;
-    [side.widthAnchor constraintEqualToConstant:88].active = YES;
-    UIStackView *row = launcher_stack(@[text, side], UILayoutConstraintAxisHorizontal, 12);
-    row.alignment = UIStackViewAlignmentTop;
-    [text setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [text setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-    [side setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [side setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    return launcher_card(row);
 }
 
 @end
