@@ -215,7 +215,7 @@ namespace PortWorkshop
 
 		// SteamKit2 knows Android as nothing at all (EOSType.Unknown); some of Steam's servers then refuse the sign-in with
 		// TryAnotherCM. The phone's kernel is a Linux 6.
-		private const EOSType OsType = EOSType.Linux6x;
+		internal const EOSType OsType = EOSType.Linux6x;
 
 		// A sign-in Steam asked to try on another of its servers: the remembered token is good, the server is not.
 		private static volatile bool logOnElsewhere;

@@ -313,8 +313,8 @@ namespace PortWorkshop
 			{
 				return 0;
 			}
-			// Open one batch for the whole push and always close it: a leaked pending batch makes the next
-			// BeginAppUploadBatch return TooManyPending.
+			// A hard kill can leave a Steam-side remote operation behind. Tell Steam this is a new app launch
+			// and it may replace that stale operation; then always close the one batch opened here.
 			ulong batch = await BeginBatch(locals.Select(local => CloudName(local.Name)));
 			bool succeeded = false;
 			{
@@ -702,26 +702,120 @@ namespace PortWorkshop
 			{
 				WorkshopLog.Write("cloud: upload batch complete " + batch + " failed: " + e.Message);
 			}
+			finally
+			{
+				ClearActiveBatch(batch);
+			}
 		}
 
 		private static async Task<ulong> BeginBatch(IEnumerable<string> remoteNames)
 		{
-			var request = new CCloud_BeginAppUploadBatch_Request
+			string[] names = remoteNames.ToArray();
+			CCloud_BeginAppUploadBatch_Request NewRequest()
 			{
-				appid = Session.App,
-				machine_name = OperatingSystem.IsIOS() ? "Port17-iOS" : "Port17",
-				client_id = 0,
-			};
-			foreach (string remoteName in remoteNames)
-			{
-				request.files_to_upload.Add(remoteName);
+				var request = new CCloud_BeginAppUploadBatch_Request
+				{
+					appid = Session.App,
+					machine_name = OperatingSystem.IsIOS() ? "Port17-iOS" : "Port17",
+					client_id = 0,
+				};
+				foreach (string remoteName in names)
+				{
+					request.files_to_upload.Add(remoteName);
+				}
+				return request;
 			}
-			var response = Session.CloudService.BeginAppUploadBatch(request).ToTask().GetAwaiter().GetResult();
+
+			await SignalAppLaunch(true);
+			var response = Session.CloudService.BeginAppUploadBatch(NewRequest()).ToTask().GetAwaiter().GetResult();
+			if (response.Result != EResult.OK)
+			{
+				WorkshopLog.Write("cloud: upload batch begin failed: " + response.Result + "; clearing the old session");
+				await SignalAppLaunch(true);
+				ulong stale = ReadActiveBatch();
+				if (stale != 0)
+				{
+					WorkshopLog.Write("cloud: closing the remembered upload batch " + stale);
+					await CompleteBatch(stale, EResult.Fail);
+				}
+				await Task.Delay(500);
+				response = Session.CloudService.BeginAppUploadBatch(NewRequest()).ToTask().GetAwaiter().GetResult();
+			}
 			if (response.Result != EResult.OK || response.Body.batch_id == 0)
 			{
 				throw new Exception(Texts.Say("申请 Steam 云上传批次失败：", "Starting the Steam Cloud upload batch failed: ") + response.Result);
 			}
+			WriteActiveBatch(response.Body.batch_id);
+			WorkshopLog.Write("cloud: upload batch begin " + response.Body.batch_id + ": " + names.Length + " file(s)");
 			return response.Body.batch_id;
+		}
+
+		private static async Task SignalAppLaunch(bool ignorePending)
+		{
+			var request = new CCloud_AppLaunchIntent_Request
+			{
+				appid = Session.App,
+				machine_name = OperatingSystem.IsIOS() ? "Port17-iOS" : "Port17",
+				client_id = 0,
+				ignore_pending_operations = ignorePending,
+				os_type = (int)Session.OsType,
+			};
+			var response = Session.CloudService.SignalAppLaunchIntent(request).ToTask().GetAwaiter().GetResult();
+			if (response.Result != EResult.OK)
+			{
+				WorkshopLog.Write("cloud: app launch intent failed: " + response.Result);
+				return;
+			}
+			WorkshopLog.Write("cloud: app launch intent ok, pending " + response.Body.pending_remote_operations.Count);
+			foreach (CCloud_PendingRemoteOperation operation in response.Body.pending_remote_operations.Take(8))
+			{
+				WorkshopLog.Write("cloud: pending operation " + operation.operation + " machine " + operation.machine_name +
+					" client " + operation.client_id + " age " +
+					Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (long)operation.time_last_updated) + "s");
+			}
+		}
+
+		private static string ActiveBatchFile => Path.Combine(Session.PrivateDir, "cloud-upload-batch");
+
+		private static ulong ReadActiveBatch()
+		{
+			try
+			{
+				string text = File.ReadAllText(ActiveBatchFile).Trim();
+				return ulong.TryParse(text, out ulong batch) ? batch : 0;
+			}
+			catch
+			{
+				return 0;
+			}
+		}
+
+		private static void WriteActiveBatch(ulong batch)
+		{
+			try
+			{
+				File.WriteAllText(ActiveBatchFile, batch.ToString(CultureInfo.InvariantCulture));
+			}
+			catch (Exception e)
+			{
+				WorkshopLog.Write("cloud: could not remember upload batch: " + e.Message);
+			}
+		}
+
+		private static void ClearActiveBatch(ulong batch)
+		{
+			if (batch == 0 || ReadActiveBatch() != batch)
+			{
+				return;
+			}
+			try
+			{
+				File.Delete(ActiveBatchFile);
+			}
+			catch (Exception e)
+			{
+				WorkshopLog.Write("cloud: could not clear upload batch: " + e.Message);
+			}
 		}
 
 		private static string Url(string host, string path, bool https)
