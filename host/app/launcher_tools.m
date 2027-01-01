@@ -229,6 +229,10 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
 
         UIView *content = self.contentView;
         [content addSubview:card];
+        NSLayoutConstraint *fillWidth = [card.widthAnchor constraintEqualToAnchor:content.widthAnchor constant:-32];
+        fillWidth.priority = UILayoutPriorityDefaultHigh;
+        NSLayoutConstraint *textWidth = [text.trailingAnchor constraintEqualToAnchor:_action.leadingAnchor constant:-14];
+        textWidth.priority = UILayoutPriorityDefaultHigh;
         [NSLayoutConstraint activateConstraints:@[
             [card.topAnchor constraintEqualToAnchor:content.topAnchor constant:5],
             [card.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-5],
@@ -236,15 +240,13 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
             [card.trailingAnchor constraintLessThanOrEqualToAnchor:content.trailingAnchor constant:-16],
             [card.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
             [card.widthAnchor constraintLessThanOrEqualToConstant:820],
-            [[card.widthAnchor constraintEqualToAnchor:content.widthAnchor constant:-32]
-                setPriority:UILayoutPriorityDefaultHigh],
+            fillWidth,
 
             [text.topAnchor constraintEqualToAnchor:inner.topAnchor constant:2],
             [text.leadingAnchor constraintEqualToAnchor:inner.leadingAnchor],
             [text.bottomAnchor constraintEqualToAnchor:inner.bottomAnchor constant:-2],
             [text.trailingAnchor constraintLessThanOrEqualToAnchor:_action.leadingAnchor constant:-14],
-            [[text.trailingAnchor constraintEqualToAnchor:_action.leadingAnchor constant:-14]
-                setPriority:UILayoutPriorityDefaultHigh],
+            textWidth,
 
             [_badgeHost.topAnchor constraintEqualToAnchor:inner.topAnchor constant:1],
             [_badgeHost.trailingAnchor constraintEqualToAnchor:inner.trailingAnchor],
