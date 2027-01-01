@@ -173,6 +173,7 @@ static UIColor *CloudStateColor(id value);
 static NSString *CloudSize(long long bytes);
 static NSString *CloudDate(long long unix);
 static UIButton *CloudToolbarButton(NSString *title, NSString *symbol, void (^tap)(UIButton *button));
+static void CloudSetToolbarButton(UIButton *button, NSString *title, NSString *symbol, BOOL enabled, BOOL emphasized);
 static UIButton *CloudRowButton(NSString *title, NSString *symbol, UIColor *color, BOOL enabled);
 static void CloudUpdateRowButton(UIButton *button, NSString *title, NSString *symbol, UIColor *color, BOOL enabled);
 static UIView *CloudBadge(NSString *title, UIColor *color);
@@ -188,14 +189,39 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
 @property (copy, nonatomic) NSString *name;
 @property (strong, nonatomic) UIButton *action;
 @property (copy, nonatomic) void (^handler)(NSString *name);
+@property (copy, nonatomic) NSString *actionTitle;
+@property (copy, nonatomic) NSString *actionSymbol;
+@property (strong, nonatomic) UIColor *actionColor;
+@property (nonatomic) BOOL actionEnabled;
+@property (nonatomic) BOOL controlsEnabled;
+@property (nonatomic) BOOL operationActive;
 @end
 
 @implementation CloudSaveCell
+
+- (void)updateAction;
+
+@synthesize operationActive = _operationActive;
 
 - (void)actionTapped
 {
     if (self.handler)
         self.handler(self.name);
+}
+
+- (void)setOperationActive:(BOOL)operationActive
+{
+    _operationActive = operationActive;
+    [self updateAction];
+}
+
+- (void)updateAction
+{
+    if (self.operationActive)
+        CloudUpdateRowButton(self.action, P17L(@"处理中…", @"Working..."), @"clock", UIColor.secondaryLabelColor, NO);
+    else
+        CloudUpdateRowButton(self.action, self.actionTitle, self.actionSymbol, self.actionColor,
+                             self.actionEnabled && self.controlsEnabled);
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
@@ -270,6 +296,9 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
     [super prepareForReuse];
     self.handler = nil;
     self.name = nil;
+    self.operationActive = NO;
+    self.actionEnabled = NO;
+    self.controlsEnabled = YES;
 }
 
 - (void)configureWithFile:(NSDictionary *)file pull:(void (^)(NSString *name))pull push:(void (^)(NSString *name))push
@@ -291,21 +320,33 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
     self.badgeLabel.text = stateTitle;
     self.badgeLabel.textColor = stateColor;
     self.badge.backgroundColor = [stateColor colorWithAlphaComponent:0.15];
+    self.operationActive = NO;
+    self.controlsEnabled = YES;
 
     BOOL pullable = [state isEqualToString:@"cloudOnly"] || [state isEqualToString:@"cloudNewer"];
     BOOL pushable = [state isEqualToString:@"localOnly"] || [state isEqualToString:@"localNewer"];
     if (pullable) {
-        CloudUpdateRowButton(self.action, P17L(@"拉取", @"Pull"), @"arrow.down", UIColor.systemBlueColor, YES);
+        self.actionTitle = P17L(@"拉取", @"Pull");
+        self.actionSymbol = @"arrow.down";
+        self.actionColor = UIColor.systemBlueColor;
+        self.actionEnabled = YES;
         self.handler = pull;
     }
     else if (pushable) {
-        CloudUpdateRowButton(self.action, P17L(@"上传", @"Push"), @"arrow.up", UIColor.systemOrangeColor, YES);
+        self.actionTitle = P17L(@"上传", @"Push");
+        self.actionSymbol = @"arrow.up";
+        self.actionColor = UIColor.systemOrangeColor;
+        self.actionEnabled = YES;
         self.handler = push;
     }
     else {
-        CloudUpdateRowButton(self.action, P17L(@"已同步", @"Synced"), @"checkmark.circle.fill", UIColor.systemGreenColor, NO);
+        self.actionTitle = P17L(@"已同步", @"Synced");
+        self.actionSymbol = @"checkmark.circle.fill";
+        self.actionColor = UIColor.systemGreenColor;
+        self.actionEnabled = NO;
         self.handler = nil;
     }
+    [self updateAction];
 }
 
 @end
@@ -319,9 +360,17 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
 @property (strong, nonatomic) UIButton *refresh;
 @property (strong, nonatomic) UIButton *pull;
 @property (strong, nonatomic) UIButton *push;
-@property (copy, nonatomic) NSString *notice;
 @property (copy, nonatomic) NSArray<NSString *> *pendingNames;
 @property (nonatomic) BOOL working;
+@property (copy, nonatomic) NSString *operation;
+@property (copy, nonatomic) NSSet<NSString *> *activeNames;
+@property (strong, nonatomic) UIVisualEffectView *toast;
+@property (strong, nonatomic) UIActivityIndicatorView *toastSpinner;
+@property (strong, nonatomic) UILabel *toastLabel;
+@property (strong, nonatomic) NSTimer *elapsedTimer;
+@property (strong, nonatomic) NSDate *operationStarted;
+@property (copy, nonatomic) NSString *operationTitle;
+@property (nonatomic) NSUInteger toastGeneration;
 @end
 
 @implementation LauncherCloudVC
@@ -346,14 +395,14 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
     statusRow.alignment = UIStackViewAlignmentCenter;
 
     _refresh = CloudToolbarButton(P17L(@"对比", @"Compare"), @"arrow.triangle.2.circlepath", ^(UIButton *b) {
-        [wsc run:@"cloudStatus" params:nil forcePush:NO];
+        [wsc run:@"cloudStatus" params:nil feedback:YES];
     });
     _pull = CloudToolbarButton(P17L(@"全部拉取", @"Pull all"), @"arrow.down.to.line", ^(UIButton *b) {
         [wsc confirmPull:nil];
     });
     _push = CloudToolbarButton(P17L(@"全部上传", @"Push all"), @"arrow.up.to.line", ^(UIButton *b) {
         wsc.pendingNames = nil;
-        [wsc run:@"cloudPush" params:@{ @"force": @(NO) } forcePush:NO];
+        [wsc run:@"cloudPush" params:@{ @"force": @(NO) } feedback:YES];
     });
     UIStackView *buttons = launcher_stack(@[_refresh, _pull, _push], UILayoutConstraintAxisHorizontal, 9);
     buttons.distribution = UIStackViewDistributionFillEqually;
@@ -391,6 +440,37 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
         [_table.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [_table.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
     ]];
+
+    _toast = port17_glass(14);
+    _toast.translatesAutoresizingMaskIntoConstraints = NO;
+    _toast.hidden = YES;
+    _toast.alpha = 0;
+    _toast.userInteractionEnabled = NO;
+    _toastSpinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _toastSpinner.tintColor = port17_accent();
+    _toastSpinner.hidesWhenStopped = NO;
+    _toastSpinner.translatesAutoresizingMaskIntoConstraints = NO;
+    _toastLabel = launcher_label(13, UIFontWeightSemibold, UIColor.labelColor);
+    _toastLabel.numberOfLines = 2;
+    _toastLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    UIStackView *toastRow = launcher_stack(@[_toastSpinner, _toastLabel], UILayoutConstraintAxisHorizontal, 10);
+    toastRow.alignment = UIStackViewAlignmentCenter;
+    [_toast.contentView addSubview:toastRow];
+    [self.view addSubview:_toast];
+    [NSLayoutConstraint activateConstraints:@[
+        [_toast.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor constant:16],
+        [_toast.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [_toast.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [_toast.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-16],
+        [_toast.widthAnchor constraintLessThanOrEqualToConstant:560],
+        [_toast.heightAnchor constraintGreaterThanOrEqualToConstant:46],
+        [toastRow.topAnchor constraintEqualToAnchor:_toast.contentView.topAnchor constant:12],
+        [toastRow.bottomAnchor constraintEqualToAnchor:_toast.contentView.bottomAnchor constant:-12],
+        [toastRow.leadingAnchor constraintEqualToAnchor:_toast.contentView.leadingAnchor constant:14],
+        [toastRow.trailingAnchor constraintEqualToAnchor:_toast.contentView.trailingAnchor constant:-14],
+        [_toastSpinner.widthAnchor constraintEqualToConstant:18],
+        [_toastSpinner.heightAnchor constraintEqualToConstant:18],
+    ]];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose
                                                                                            target:self action:@selector(closeTapped)];
 }
@@ -415,10 +495,28 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
     }
 }
 
+- (void)refreshHeader
+{
+    [self.header setNeedsLayout];
+    [self.header layoutIfNeeded];
+    [self sizeHeader];
+    [UIView performWithoutAnimation:^{
+        [self.table beginUpdates];
+        [self.table endUpdates];
+    }];
+}
+
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
-    [self run:@"cloudStatus" params:nil forcePush:NO];
+    [self run:@"cloudStatus" params:nil feedback:NO];
+}
+
+- (void)viewWillDisappear:(BOOL)animated
+{
+    [super viewWillDisappear:animated];
+    [self.elapsedTimer invalidate];
+    self.elapsedTimer = nil;
 }
 
 - (void)closeTapped
@@ -434,12 +532,113 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
         [_activity startAnimating];
     else
         [_activity stopAnimating];
-    _refresh.enabled = !working;
-    _pull.enabled = !working;
-    _push.enabled = !working;
-    _refresh.alpha = working ? 0.5 : 1;
-    _pull.alpha = working ? 0.5 : 1;
-    _push.alpha = working ? 0.5 : 1;
+    if (working) {
+        CloudSetToolbarButton(_refresh,
+            [self.operation isEqualToString:@"cloudStatus"] ? P17L(@"对比中…", @"Comparing...") : P17L(@"对比", @"Compare"),
+            @"arrow.triangle.2.circlepath", NO, [self.operation isEqualToString:@"cloudStatus"]);
+        CloudSetToolbarButton(_pull,
+            [self.operation isEqualToString:@"cloudPull"] ? P17L(@"拉取中…", @"Pulling...") : P17L(@"全部拉取", @"Pull all"),
+            @"arrow.down.to.line", NO, [self.operation isEqualToString:@"cloudPull"]);
+        CloudSetToolbarButton(_push,
+            [self.operation isEqualToString:@"cloudPush"] ? P17L(@"上传中…", @"Pushing...") : P17L(@"全部上传", @"Push all"),
+            @"arrow.up.to.line", NO, [self.operation isEqualToString:@"cloudPush"]);
+    }
+    else {
+        CloudSetToolbarButton(_refresh, P17L(@"对比", @"Compare"), @"arrow.triangle.2.circlepath", YES, NO);
+        CloudSetToolbarButton(_pull, P17L(@"全部拉取", @"Pull all"), @"arrow.down.to.line", YES, NO);
+        CloudSetToolbarButton(_push, P17L(@"全部上传", @"Push all"), @"arrow.up.to.line", YES, NO);
+    }
+    for (UIView *view in self.table.visibleCells) {
+        if ([view isKindOfClass:CloudSaveCell.class]) {
+            CloudSaveCell *cell = (CloudSaveCell *)view;
+            cell.controlsEnabled = !working;
+            BOOL active = working && self.activeNames != nil && [self.activeNames containsObject:cell.name ?: @""];
+            cell.operationActive = active;
+        }
+    }
+    [self refreshHeader];
+}
+
+- (void)hapticStart
+{
+    UIImpactFeedbackGenerator *generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [generator impactOccurred];
+}
+
+- (void)hapticSuccess
+{
+    UINotificationFeedbackGenerator *generator = [[UINotificationFeedbackGenerator alloc] init];
+    [generator notificationOccurred:UINotificationFeedbackTypeSuccess];
+}
+
+- (void)hapticFailure
+{
+    UINotificationFeedbackGenerator *generator = [[UINotificationFeedbackGenerator alloc] init];
+    [generator notificationOccurred:UINotificationFeedbackTypeError];
+}
+
+- (void)showOperationToast:(NSString *)title
+{
+    self.toastGeneration++;
+    self.operationTitle = title;
+    self.operationStarted = [NSDate date];
+    self.toastLabel.text = title;
+    self.toastLabel.textColor = UIColor.labelColor;
+    self.toast.hidden = NO;
+    self.toast.alpha = 0;
+    self.toast.transform = CGAffineTransformMakeTranslation(0, 8);
+    [self.toastSpinner startAnimating];
+    [UIView animateWithDuration:0.18 animations:^{
+        self.toast.alpha = 1;
+        self.toast.transform = CGAffineTransformIdentity;
+    }];
+
+    [self.elapsedTimer invalidate];
+    self.elapsedTimer = [NSTimer timerWithTimeInterval:1.0 target:self selector:@selector(updateElapsed)
+                                               userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.elapsedTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)updateElapsed
+{
+    if (!self.operationStarted || self.toast.hidden)
+        return;
+    NSTimeInterval elapsed = MAX(0, -[self.operationStarted timeIntervalSinceNow]);
+    self.toastLabel.text = [NSString stringWithFormat:P17L(@"%@ · %ld 秒", @"%@ · %lds"),
+                            self.operationTitle, (long)elapsed];
+}
+
+- (void)finishOperationToast:(NSString *)message success:(BOOL)success
+{
+    [self.elapsedTimer invalidate];
+    self.elapsedTimer = nil;
+    [self.toastSpinner stopAnimating];
+    self.toastLabel.text = message;
+    self.toastLabel.textColor = success ? UIColor.systemGreenColor : UIColor.systemRedColor;
+    NSUInteger generation = self.toastGeneration;
+    [UIView animateWithDuration:0.2 delay:0.9 options:UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+                         if (generation == self.toastGeneration)
+                             self.toast.alpha = 0;
+                     }
+                     completion:^(BOOL finished) {
+                         if (generation == self.toastGeneration) {
+                             self.toast.hidden = YES;
+                             self.toastLabel.textColor = UIColor.labelColor;
+                         }
+                     }];
+}
+
+- (void)hideOperationToast
+{
+    self.toastGeneration++;
+    [self.elapsedTimer invalidate];
+    self.elapsedTimer = nil;
+    [self.toastSpinner stopAnimating];
+    [self.toast.layer removeAllAnimations];
+    self.toast.hidden = YES;
+    self.toast.alpha = 0;
+    self.toastLabel.textColor = UIColor.labelColor;
 }
 
 - (void)confirmPull:(NSArray<NSString *> *)names
@@ -452,7 +651,7 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:P17L(@"取消", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:P17L(@"拉取", @"Pull") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [self run:@"cloudPull" params:names.count ? @{ @"names": names } : nil forcePush:NO];
+        [self run:@"cloudPull" params:names.count ? @{ @"names": names } : nil feedback:YES];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -460,7 +659,7 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
 - (void)pushAll:(BOOL)force
 {
     self.pendingNames = nil;
-    [self run:@"cloudPush" params:@{ @"force": @(force) } forcePush:force];
+    [self run:@"cloudPush" params:@{ @"force": @(force) } feedback:YES];
 }
 
 - (void)pushSelected:(BOOL)force
@@ -468,37 +667,66 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
     NSArray<NSString *> *names = self.pendingNames ?: @[];
     if (names.count == 0)
         return;
-    [self run:@"cloudPush" params:@{ @"force": @(force), @"names": names } forcePush:force];
+    [self run:@"cloudPush" params:@{ @"force": @(force), @"names": names } feedback:YES];
 }
 
-- (void)run:(NSString *)op params:(NSDictionary<NSString *, id> *)params forcePush:(BOOL)force
+- (void)run:(NSString *)op params:(NSDictionary<NSString *, id> *)params feedback:(BOOL)feedback
 {
-    (void)force;
     if (self.working)
         return;
+    self.operation = op;
+    NSMutableSet<NSString *> *active = [NSMutableSet set];
+    id rawNames = params[@"names"];
+    if ([rawNames isKindOfClass:NSArray.class]) {
+        for (id name in (NSArray *)rawNames) {
+            if ([name isKindOfClass:NSString.class])
+                [active addObject:name];
+        }
+    }
+    self.activeNames = active.count ? [active copy] : nil;
     self.working = YES;
-    self.status.text = [op isEqualToString:@"cloudStatus"] ? P17L(@"正在对比……", @"Comparing...") :
+    NSString *statusText = [op isEqualToString:@"cloudStatus"] ? P17L(@"正在对比……", @"Comparing...") :
         [op isEqualToString:@"cloudPull"] ? P17L(@"准备拉取……", @"Preparing pull...") :
         P17L(@"准备上传……", @"Preparing push...");
+    self.status.text = statusText;
+    [self refreshHeader];
+    if (feedback) {
+        [self hapticStart];
+        [self showOperationToast:statusText];
+    }
+    else {
+        [self hideOperationToast];
+    }
     __weak LauncherCloudVC *ws = self;
     launcher_cloud_call(op, params, ^(NSDictionary<NSString *, id> *reply, NSString *error) {
         ws.working = NO;
         if (error != nil) {
-            ws.notice = nil;
             ws.status.text = error;
+            [ws refreshHeader];
+            if (feedback)
+                [ws finishOperationToast:P17L(@"操作失败", @"Operation failed") success:NO];
+            if (feedback)
+                [ws hapticFailure];
             launcher_alert(ws, P17L(@"云存档操作失败", @"The cloud-save operation failed"), error);
             return;
         }
         if (![reply[@"ok"] boolValue]) {
             NSString *message = reply[@"error"] ?: P17L(@"托管侧没有给出原因", @"The managed side gave no reason");
-            ws.notice = nil;
             ws.status.text = message;
+            [ws refreshHeader];
+            if (feedback)
+                [ws finishOperationToast:P17L(@"操作失败", @"Operation failed") success:NO];
+            if (feedback)
+                [ws hapticFailure];
             launcher_alert(ws, P17L(@"云存档操作失败", @"The cloud-save operation failed"), message);
             return;
         }
         if ([reply[@"needsForce"] boolValue]) {
             NSArray *conflicts = reply[@"conflicts"] ?: @[];
             ws.status.text = [NSString stringWithFormat:P17L(@"云端有 %lu 个同名存档和手机不一样。", @"%lu same-named cloud saves differ from the phone."), (unsigned long)conflicts.count];
+            [ws refreshHeader];
+            if (feedback)
+                [ws hideOperationToast];
             NSString *detail = [NSString stringWithFormat:P17L(@"云端有 %lu 个同名存档和手机不一样。覆盖前会把云端旧版下载备份。", @"%lu same-named cloud saves differ from the phone. The old cloud versions are backed up before they are replaced."), (unsigned long)conflicts.count];
             UIAlertController *confirm = [UIAlertController alertControllerWithTitle:P17L(@"覆盖云端存档？", @"Replace cloud saves?")
                 message:detail preferredStyle:UIAlertControllerStyleAlert];
@@ -509,17 +737,24 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
             [ws presentViewController:confirm animated:YES completion:nil];
             return;
         }
-        [ws showFiles:reply[@"files"]];
         NSString *done = reply[@"result"] ?: reply[@"message"];
+        ws.status.text = done ?: ([op isEqualToString:@"cloudStatus"] ? P17L(@"对比完成。", @"Comparison finished.") : P17L(@"操作完成。", @"Operation finished."));
+        NSArray *files = reply[@"files"];
+        if ([files isKindOfClass:NSArray.class])
+            [ws showFiles:files];
         if ([op isEqualToString:@"cloudStatus"]) {
-            ws.status.text = ws.notice ?: done ?: P17L(@"对比完成。", @"Comparison finished.");
-            ws.notice = nil;
-            [ws.table setContentOffset:CGPointZero animated:YES];
+            if (feedback)
+                [ws finishOperationToast:P17L(@"对比完成", @"Comparison complete") success:YES];
         }
         else {
-            ws.notice = done;
-            [ws run:@"cloudStatus" params:nil forcePush:NO];
+            if (feedback) {
+                NSString *toast = [op isEqualToString:@"cloudPull"] ? P17L(@"拉取完成", @"Pull complete") : P17L(@"上传完成", @"Push complete");
+                [ws finishOperationToast:toast success:YES];
+            }
         }
+        if (feedback)
+            [ws hapticSuccess];
+        [ws refreshHeader];
     });
 }
 
@@ -528,8 +763,12 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
     if (![files isKindOfClass:NSArray.class])
         files = @[];
     self.files = files;
-    [self.table reloadData];
-    [self.table setContentOffset:CGPointZero animated:NO];
+    CGFloat offset = self.table.contentOffset.y;
+    [UIView performWithoutAnimation:^{
+        [self.table reloadData];
+        [self.table layoutIfNeeded];
+        self.table.contentOffset = CGPointMake(0, offset);
+    }];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
@@ -550,8 +789,10 @@ static UIView *CloudMetaLine(NSString *label, NSString *value, NSString *date);
         [ws confirmPull:@[name]];
     } push:^(NSString *name) {
         ws.pendingNames = @[name];
-        [ws run:@"cloudPush" params:@{ @"force": @(NO), @"names": @[name] } forcePush:NO];
+        [ws run:@"cloudPush" params:@{ @"force": @(NO), @"names": @[name] } feedback:YES];
     }];
+    cell.controlsEnabled = !self.working;
+    cell.operationActive = self.working && self.activeNames != nil && [self.activeNames containsObject:cell.name ?: @""];
     return cell;
 }
 
@@ -632,6 +873,16 @@ static UIButton *CloudToolbarButton(NSString *title, NSString *symbol, void (^ta
     }]];
     button.translatesAutoresizingMaskIntoConstraints = NO;
     return button;
+}
+
+static void CloudSetToolbarButton(UIButton *button, NSString *title, NSString *symbol, BOOL enabled, BOOL emphasized)
+{
+    UIButtonConfiguration *configuration = button.configuration;
+    configuration.title = title;
+    configuration.image = [UIImage systemImageNamed:symbol];
+    button.configuration = configuration;
+    button.enabled = enabled;
+    button.alpha = enabled ? 1 : (emphasized ? 0.9 : 0.45);
 }
 
 static UIButton *CloudRowButton(NSString *title, NSString *symbol, UIColor *color, BOOL enabled)

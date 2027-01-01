@@ -232,7 +232,7 @@ namespace PortWorkshop
 					(backup != null ? "；被覆盖的本地存档在 Port17 私有目录的 cloud-backups。" : "。"),
 					"Pulled " + pulled.Count + " save(s) from Steam" + (skipped.Count > 0 ? "; skipped " + skipped.Count + " identical save(s)" : "") +
 					(backup != null ? ". Replaced local saves are backed up in Port17's private cloud-backups folder." : "."));
-			}, req);
+			}, req, true);
 		}
 
 		public static string Push(Dictionary<string, object> req)
@@ -304,7 +304,7 @@ namespace PortWorkshop
 					(backup != null ? "；被覆盖的云端旧版先下载到 Port17 私有目录的 cloud-backups。" : "。"),
 					"Uploaded " + uploadedCount + " save(s)" + (skipped.Count > 0 ? "; skipped " + skipped.Count + " identical save(s)" : "") +
 					(backup != null ? ". Replaced cloud versions were downloaded into Port17's private cloud-backups folder first." : "."));
-			}, req);
+			}, req, true);
 		}
 
 		private static async Task<int> Upload(List<LocalFile> locals)
@@ -339,7 +339,7 @@ namespace PortWorkshop
 			}
 		}
 
-		private static string Run(Func<Task<string>> work, Dictionary<string, object> req)
+		private static string Run(Func<Task<string>> work, Dictionary<string, object> req, bool includeFiles)
 		{
 			lock (gate)
 			{
@@ -354,7 +354,19 @@ namespace PortWorkshop
 			{
 				HoldOnline();
 				string answer = Task.Run(work).GetAwaiter().GetResult();
-				return BuildReply(req, null, null, answer);
+				List<CloudFile> files = null;
+				if (includeFiles)
+				{
+					try
+					{
+						files = EnumerateSaves();
+					}
+					catch (Exception e)
+					{
+						WorkshopLog.Write("cloud: post-transfer enumerate failed: " + e.Message);
+					}
+				}
+				return BuildReply(req, files, null, answer);
 			}
 			finally
 			{
