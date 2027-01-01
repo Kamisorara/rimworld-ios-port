@@ -1,6 +1,8 @@
 # 移植计划与决策记录
 
-## 当前状态（2027-01-01，一百三十三轮 / 0.4.97 Steam 云存档 ZIP + SHA1 与卡片网格待 CI / 真机）
+## 当前状态（2027-01-01，一百三十三轮 / 0.4.97 Steam 云存档 ZIP + SHA1 与卡片网格 CI 绿、待真机）
+
+- **0.4.97 测试包落位（2027-01-01，`test_work/releases/0.4.97/steam-cloud-zip-sha1-ui/`，测试分支 `test/steam-cloud-saves`，commit `84dc603`，m2 run [53151600099](https://github.com/Kamisorara/rimworld-ios-port/actions/runs/53151600099) 绿 2m50s）**：artifact 74,040,032 字节、SHA256 `DB308DCC07756FD456F2FA70AFC077ED512572ADC8AD28F584931F1B38E805D1`，与 GitHub artifact digest 一致；IPA 74,349,363 字节、SHA256 `CF3BC771CB31D35C78ECBFB1057BF49516722216BA33930CD12B54C4DDB1C751`；解包版本 0.4.97。`PortWorkshop.dll` 133,632 字节、SHA256 `7D4D5BD418B009A074EE0993BC0C8433BC5C5BDA912E9EF2C11B86B13659385A`，`PortMobile.dll`、`PortHooks.dll`、watcher 哈希不变；facade 自检 app 306 + workshop 6 全过，runtime 代码目录标识仍含 `76394EDF-F167-3DA2-BFFE-3AFA6FEE27AD`。**真机判据**：云页卡片应是左信息 + 右固定状态/操作列，状态徽标不再横向拉伸；拉取任一档日志应出现 ZIP 解压后的 SHA1 校验（不再是 SHA mismatch），随后 `cloud: pulled N`；进 RimWorld 读档列表确认。失败时优先看 `downloaded` 行和 `decode failed` 后的新形状。
 
 - **一百三十三轮（0.4.97）修 0.4.96 拉取仍解码失败，卡片高度/徽标重排**：0.4.96 日志给出决定性证据——`2025-1-26.rws` HTTP=stored=2,158,833，`raw_file_size=13,148,574`，返回 SHA 是 `71abfb92...77f7e`；PC 本机该档 SHA1 完全相同。Steam Cloud 这里不是 gzip 传输，而是单入口 ZIP 云存储对象；且协议注释确认 `sha_file` 是原始文件 SHA1、`file_size` 是传输/存储长度。已把下载校验、枚举比对和上传 `file_sha` 全部改为 SHA1；识别 `PK\3\4` 且 raw≠stored 后解首个 ZIP entry，再按 encrypted 决定 AES。云页卡片改为固定信息/操作列：左侧文件名 + 手机/云端两条同构元数据，右侧固定 88pt 状态徽标 + 操作按钮，避免状态徽标被横向拉成长条和列表一条长一条短。本地 `build-portlayers.py` 过、watcher smoke 过，反编译见 `CloudContainer` / `ZipArchive` / `Sha1`；本机 `PortWorkshop.dll` 133,632 字节、SHA256 `7D4D5BD418B009A074EE0993BC0C8433BC5C5BDA912E9EF2C11B86B13659385A`。CI 包落位后补 run / hash。
 
