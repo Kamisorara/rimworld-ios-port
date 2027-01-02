@@ -10,7 +10,7 @@
 
 Port17 是一个开源兼容层，让 **RimWorld 1.7** 的 Windows（Steam）版本——Ludeon 的 Waylith 引擎，即跑在 Vulkan 渲染器上的 .NET 代码——在 iPhone 和 iPad 上运行。无需越狱，也没有重新打包的游戏：你把自己 Steam 安装目录里的文件拷过来，其余由 Port17 提供：自带的 .NET 运行时、Metal 之上的 Vulkan、触控操作、模组支持，以及一个 Steam 创意工坊下载器。
 
-**当前版本：0.4.89**（2026 年 12 月 27 日，[Release v0.4.89](https://github.com/Kamisorara/rimworld-ios-port/releases/tag/v0.4.89)）。项目仍在积极开发中；[docs/PLAN.md](docs/PLAN.md) 是逐轮的工作记录。
+**当前版本：0.4.102**（2027 年 1 月 2 日，[Release v0.4.102](https://github.com/Kamisorara/rimworld-ios-port/releases/tag/v0.4.102)）。项目仍在积极开发中；[docs/PLAN.md](docs/PLAN.md) 是逐轮的工作记录。
 
 ## 现状
 
@@ -25,7 +25,7 @@ Port17 是一个开源兼容层，让 **RimWorld 1.7** 的 Windows（Steam）版
 | 语言 | 游戏自带的语言；内置简体中文字体和表情符号后备字体，保证中日韩文字能显示 |
 | 模组 | 随游戏加载，含 Harmony 模组；可导入 `.zip` 或文件夹形式的模组；启动器的「Mod」页能在进游戏前开关、拖动排序和按社区规则自动排序；随包附带一套社区加载顺序规则 |
 | Steam 创意工坊 | 用你的 Steam 账号登录（扫码或密码），浏览订阅，搜索并下载安装模组——游戏内的工坊窗口和启动器的「创意工坊」页都能做；打开「在 Steam 上计时」后，游玩时长也计入 Steam |
-| 存档 | 导入存档文件（`.rws`）；把存档和设置备份成一个 zip |
+| 存档 | 导入存档文件（`.rws`）；通过 Steam 云存档对比、拉取和上传；把存档和设置备份成一个 zip |
 
 ### 尚未做到
 
@@ -52,7 +52,7 @@ Port17 是一个开源兼容层，让 **RimWorld 1.7** 的 Windows（Steam）版
 ### 1. 获取应用
 
 - **最新构建：** GitHub Actions → [M2 Host](https://github.com/Kamisorara/rimworld-ios-port/actions/workflows/m2-host.yml) → 最新一次成功的运行 → 产物 `port17host-m2-ipa`。下载产物需要 GitHub 账号。
-- **正式包：** [Releases](https://github.com/Kamisorara/rimworld-ios-port/releases) 页面的最新版本（v0.4.89，含 SHA256 校验和），不需要 GitHub 账号即可下载。
+- **正式包：** [Releases](https://github.com/Kamisorara/rimworld-ios-port/releases) 页面的最新版本（v0.4.102，含 SHA256 校验和），不需要 GitHub 账号即可下载。
 
 ### 2. 自签安装
 

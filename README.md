@@ -10,7 +10,7 @@
 
 Port17 is an open-source compatibility layer that runs the Windows (Steam) build of **RimWorld 1.7** — Ludeon's Waylith engine, .NET code over a Vulkan renderer — on iPhone and iPad. No jailbreak, and no repackaged game: you copy the files over from your own Steam installation, and Port17 supplies the rest: its own .NET runtime, Vulkan on Metal, touch controls, mod support and a Steam Workshop downloader.
 
-**Current build: 0.4.89** (27 December 2026, [Release v0.4.89](https://github.com/Kamisorara/rimworld-ios-port/releases/tag/v0.4.89)). The project is in active development; [docs/PLAN.md](docs/PLAN.md) is the round-by-round record.
+**Current build: 0.4.102** (2 January 2027, [Release v0.4.102](https://github.com/Kamisorara/rimworld-ios-port/releases/tag/v0.4.102)). The project is in active development; [docs/PLAN.md](docs/PLAN.md) is the round-by-round record.
 
 ## Status
 
@@ -25,7 +25,7 @@ Tested on an iPad (M4, iOS 27).
 | Language | The game's own languages; a Simplified Chinese font and an emoji fallback font are bundled so that CJK text renders |
 | Mods | Load with the game, Harmony mods included; import a mod as a `.zip` or a folder; a community load-order rule set is shipped |
 | Steam Workshop | Sign in with your Steam account (QR code or password), browse your subscriptions, download and install mods; with **Count on Steam** on, your playtime counts on Steam |
-| Saves | Import save files (`.rws`); back up saves and settings to a zip |
+| Saves | Import save files (`.rws`); compare, pull and push saves through Steam Cloud; back up saves and settings to a zip |
 
 ### Not there yet
 
@@ -54,7 +54,7 @@ Port17's own launcher supports English and Simplified Chinese. Starting in 0.4.7
 
 ### 1. Get the app
 
-- **Release package:** the latest version on the [Releases](https://github.com/Kamisorara/rimworld-ios-port/releases) page (v0.4.89, with a SHA256 checksum) — no GitHub account needed to download.
+- **Release package:** the latest version on the [Releases](https://github.com/Kamisorara/rimworld-ios-port/releases) page (v0.4.102, with a SHA256 checksum) — no GitHub account needed to download.
 - **Latest build:** GitHub Actions → [M2 Host](https://github.com/Kamisorara/rimworld-ios-port/actions/workflows/m2-host.yml) → latest green run → artifact `port17host-m2-ipa`. Downloading an artifact needs a GitHub account.
 
 ### 2. Sideload it
