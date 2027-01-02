@@ -539,10 +539,10 @@ namespace PortWorkshop
 			}
 			try
 			{
-				byte[] decoded = CloudContainer(data, body.raw_file_size);
-				if (body.encrypted)
+				byte[] decoded = body.encrypted ? Decrypt(data) : CloudContainer(data, body.raw_file_size);
+				if (body.encrypted && IsZip(decoded))
 				{
-					decoded = Decrypt(decoded);
+					decoded = CloudContainer(decoded, body.raw_file_size);
 				}
 				if (body.sha_file != null && body.sha_file.Length > 0 && !Sha1(decoded).SequenceEqual(body.sha_file))
 				{
@@ -597,7 +597,8 @@ namespace PortWorkshop
 		{
 			string localPath = Path.Combine(SavesFolder, local.Name);
 			byte[] plain = File.ReadAllBytes(localPath);
-			byte[] data = Encrypt(plain);
+			byte[] container = CloudContainerBytes(local.Name, plain);
+			byte[] data = container;
 			string remoteName = CloudName(local.Name);
 			var request = new CCloud_ClientBeginFileUpload_Request
 			{
@@ -619,10 +620,12 @@ namespace PortWorkshop
 			}
 			if (begin.Body.encrypt_file)
 			{
-				throw new InvalidOperationException(Texts.Say("Steam 要求另一种加密通道，这版先不覆盖该云端文件。", "Steam asked for another encryption mode; this version does not overwrite that cloud file."));
+				data = Encrypt(container);
 			}
-			WorkshopLog.Write("cloud: upload channel " + local.Name + ": encrypted " + data.Length +
-				", raw " + plain.Length + ", blocks " + begin.Body.block_requests.Count);
+			WorkshopLog.Write("cloud: upload channel " + local.Name + ": " +
+				(begin.Body.encrypt_file ? "encrypted " : "plain ") + data.Length +
+				", container " + container.Length + ", raw " + plain.Length +
+				", blocks " + begin.Body.block_requests.Count);
 			bool sent = false;
 			try
 			{
@@ -671,6 +674,22 @@ namespace PortWorkshop
 					await CommitUpload(remoteName, Sha1(plain), false);
 				}
 				throw;
+			}
+		}
+
+		private static byte[] CloudContainerBytes(string name, byte[] plain)
+		{
+			using (var input = new MemoryStream())
+			{
+				using (var archive = new ZipArchive(input, ZipArchiveMode.Create, true))
+				{
+					ZipArchiveEntry entry = archive.CreateEntry(name, CompressionLevel.Optimal);
+					using (Stream target = entry.Open())
+					{
+						target.Write(plain, 0, plain.Length);
+					}
+				}
+				return input.ToArray();
 			}
 		}
 

@@ -1,4 +1,4 @@
-# Steam Cloud Saves (0.4.99, 2027-01-01)
+# Steam Cloud Saves (0.4.102, 2027-01-02)
 
 ## Interface
 
@@ -36,9 +36,10 @@ the engine's path once, without replacing a file already there.
 - Download: `Cloud.ClientFileDownload#1`, then HTTP GET from the returned object URL.
 - `HttpClient` does not silently transport-decompress the response. The body is decoded by response
   `Content-Encoding` so ordinary HTTP compression cannot hide the cloud payload.
-- Steam can store the cloud object as a single-entry ZIP. When `raw_file_size` differs from
-  `file_size` and the payload starts with `PK\3\4`, unpack the first real ZIP entry before
-  decryption/verification.
+- Steam stores RimWorld cloud objects as a single-entry ZIP around the save bytes. `raw_file_size`
+  and `file_sha` describe the save inside that ZIP, while `file_size` describes the stored payload.
+  Downloads unpack that first real ZIP entry before verification. If the payload is encrypted, it is
+  decrypted first and then unpacked when the result is again a ZIP.
 - Upload: one `Cloud.BeginAppUploadBatch#1` declares every file selected by a push; each file then
   uses `Cloud.ClientBeginFileUpload#1`, HTTP block uploads, and `Cloud.ClientCommitFileUpload#1`.
   The push closes the same batch with `Cloud.CompleteAppUploadBatchBlocking#1`, using `OK` after all
@@ -51,6 +52,8 @@ the engine's path once, without replacing a file already there.
   logged without header values.
 - Download SHA-1 is verified against the response. Plain objects are accepted only when their SHA-1
   matches; otherwise the client-side encrypted container is used. Uploads also send SHA-1.
+  New uploads wrap the save in the same single-entry ZIP. When Steam asks for client encryption, the
+  ZIP payload is encrypted; otherwise the plain ZIP is uploaded.
 - The workshop log records the cloud page count, matching save count, selected pull count, target folder,
   and pulled/skipped totals. Download records HTTP/stored/raw byte counts, encryption flag, and SHA.
   When no returned cloud name matches RimWorld's saves, the first twelve cloud paths are logged so a
@@ -63,8 +66,9 @@ the engine's path once, without replacing a file already there.
 1. 16-byte CBC IV, encrypted with AES-256-ECB under the same key;
 2. remaining body, AES-256-CBC with PKCS7 padding and that decrypted IV.
 
-Upload encrypts in reverse with a fresh random IV. Steam's request can still demand another mode;
-that upload is refused rather than guessing.
+Upload encrypts the cloud ZIP container in reverse with a fresh random IV. The ordinary RimWorld
+upload replies to `ClientBeginFileUpload#1` with `encrypt_file=false`; the result is uploaded as a
+plain ZIP and remains readable by Steam's Windows client.
 
 ## Safety
 
@@ -86,3 +90,7 @@ and SHA-1 `71abfb92...77f7e`. The DST mobile reverse notes in
 `DST_MOBIOLE_PC/docs/DSTM_STEAM_KLEI_ACCOUNT.md` show the
 same `Cloud.*#1` client protocol and backup-then-replace shape; this implementation is RimWorld's
 own mapping and does not copy DST save formats.
+
+0.4.101 uploaded the AES-encrypted save itself without the ZIP wrapper. Steam accepted the commit but
+its Windows client logged `could not be unzipped` while downloading, then a local-side conflict
+resolution forgot the file. That evidence fixes the object shape above for uploads as well.
