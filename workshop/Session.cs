@@ -41,6 +41,7 @@ namespace PortWorkshop
 		private static SteamApps apps;
 		private static SteamContent content;
 		private static PublishedFile publishedFiles;
+		private static SteamKit2.Internal.Cloud cloud;
 		private static Client cdn;
 		private static Thread pump;
 		private static volatile bool wanted, connected;
@@ -214,7 +215,7 @@ namespace PortWorkshop
 
 		// SteamKit2 knows Android as nothing at all (EOSType.Unknown); some of Steam's servers then refuse the sign-in with
 		// TryAnotherCM. The phone's kernel is a Linux 6.
-		private const EOSType OsType = EOSType.Linux6x;
+		internal const EOSType OsType = EOSType.Linux6x;
 
 		// A sign-in Steam asked to try on another of its servers: the remembered token is good, the server is not.
 		private static volatile bool logOnElsewhere;
@@ -253,6 +254,7 @@ namespace PortWorkshop
 					apps = client.GetHandler<SteamApps>();
 					content = client.GetHandler<SteamContent>();
 					publishedFiles = client.GetHandler<SteamUnifiedMessages>().CreateService<PublishedFile>();
+					cloud = client.GetHandler<SteamUnifiedMessages>().CreateService<SteamKit2.Internal.Cloud>();
 					cdn = new Client(client);
 					manager.Subscribe<SteamClient.ConnectedCallback>(OnConnected);
 					manager.Subscribe<SteamClient.DisconnectedCallback>(OnDisconnected);
@@ -1110,5 +1112,10 @@ namespace PortWorkshop
 		}
 
 		public static Client Cdn => cdn;
+
+		// The app's Steam Cloud service, used by CloudSaves. Created with the other unified services so its
+		// replies are decoded even if the Workshop window never opens.
+		internal static SteamKit2.Internal.Cloud CloudService => cloud;
+		internal static uint CellId => cellId;
 	}
 }
